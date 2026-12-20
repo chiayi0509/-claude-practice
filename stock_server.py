@@ -14,6 +14,8 @@
   /api/news?code=2330&name=台積電       近 7 天新聞（拿來找漲跌原因）
   /api/announce?code=2330        公司重大訊息
   /api/stocks                    全部上市櫃股票的收盤資料（搜尋名稱、漲幅排行用）
+  /api/market                    加權、櫃買、類股指數 + 台指期（日盤、夜盤）
+  代號 T00 代表加權指數，可以像股票一樣查 quote / intraday / kline
 """
 
 import json
@@ -35,7 +37,20 @@ TWSE_ALL_URL = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
 TPEX_ALL_URL = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes"
 TWSE_ANNOUNCE_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap04_L"
 TPEX_ANNOUNCE_URL = "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap04_O"
+TAIFEX_URL = "https://mis.taifex.com.tw/futures/api/getQuoteList"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+
+# 網頁最上方要顯示的大盤指數：(證交所頻道, 顯示名稱)
+INDEX_CHANNELS = [("tse_t00.tw", "加權指數"), ("otc_o00.tw", "櫃買指數")]
+# 類股指數
+SECTOR_CHANNELS = [
+    ("tse_t13.tw", "電子"), ("tse_t24.tw", "半導體"), ("tse_t28.tw", "電子零組件"), ("tse_t25.tw", "電腦週邊"),
+    ("tse_t26.tw", "光電"), ("tse_t27.tw", "通信網路"), ("tse_t17.tw", "金融保險"), ("tse_t15.tw", "航運"),
+    ("tse_t22.tw", "生技醫療"), ("tse_t10.tw", "鋼鐵"), ("tse_t03.tw", "塑膠"), ("tse_t14.tw", "建材營造"),
+]
+# 可以像股票一樣看走勢圖的指數：代號 → (證交所頻道, Yahoo 代號)
+# （櫃買指數 Yahoo 沒有資料，所以只有加權指數）
+INDEX_CODES = {"T00": ("tse_t00.tw", "^TWII")}
 
 
 def to_number(text):
@@ -80,6 +95,9 @@ def fetch_quotes(codes):
     """向證交所查詢股價。每個代號同時查上市(tse)和上櫃(otc)，存在的那個才會有資料。"""
     channels = []
     for code in codes:
+        if code in INDEX_CODES:
+            channels.append(INDEX_CODES[code][0])  # 指數有自己的頻道名稱
+            continue
         channels.append(f"tse_{code}.tw")
         channels.append(f"otc_{code}.tw")
     raw = json.loads(download(TWSE_URL + "|".join(channels)))
@@ -99,7 +117,7 @@ def fetch_quotes(codes):
             change = price - yesterday
             percent = change / yesterday * 100
         quotes.append({
-            "code": item.get("c"),
+            "code": item.get("c").upper(),  # 指數的代號是小寫 t00，統一轉大寫
             "name": item.get("n"),
             "fullname": item.get("nf"),
             "market": "上市" if item.get("ex") == "tse" else "上櫃",
@@ -124,9 +142,16 @@ def fetch_quotes(codes):
     return quotes
 
 
+def yahoo_symbol(code, market):
+    """Yahoo 財經的代號：上市 2330.TW、上櫃 6488.TWO、加權指數 ^TWII（^ 要轉成網址格式 %5E）。"""
+    if code in INDEX_CODES:
+        return quote(INDEX_CODES[code][1])
+    return f"{code}.TWO" if market == "上櫃" else f"{code}.TW"
+
+
 def fetch_intraday(code, market):
     """今天（或最近一個交易日）每分鐘的成交價與成交量，來源是 Yahoo 財經。"""
-    symbol = f"{code}.TWO" if market == "上櫃" else f"{code}.TW"
+    symbol = yahoo_symbol(code, market)
     raw = json.loads(download(YAHOO_CHART_URL.format(symbol=symbol)))
     result = raw["chart"]["result"][0]
     meta = result["meta"]
@@ -154,7 +179,7 @@ YAHOO_KLINE_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?in
 def fetch_kline(code, market, period):
     """日K/週K/月K：每一根 K 棒的 開、高、低、收、量，來源是 Yahoo 財經。"""
     interval, length = KLINE_PERIODS[period]
-    symbol = f"{code}.TWO" if market == "上櫃" else f"{code}.TW"
+    symbol = yahoo_symbol(code, market)
 
     def make():
         raw = json.loads(download(YAHOO_KLINE_URL.format(symbol=symbol, interval=interval, range=length)))
@@ -220,7 +245,10 @@ def fetch_news(code, name):
                     seen_titles.add(key)
                     news.append(n)
 
-        add(search_news(f"{name} {code} when:7d"))
+        if code in INDEX_CODES:
+            add(search_news("台股 加權指數 when:7d"))  # 指數沒有公司名稱，改搜大盤新聞
+        else:
+            add(search_news(f"{name} {code} when:7d"))
         if len(news) < NEWS_LIMIT:
             # 過濾後不到 10 筆，放寬條件再搜一次：只用名稱 + 「股」
             add(search_news(f"\"{name}\" 股 when:7d"))
@@ -277,6 +305,84 @@ def fetch_all_stocks():
     return cached("stocks", 1800, make)
 
 
+def index_item(item, label):
+    """證交所的一筆指數資料 → 網頁要用的格式。"""
+    price, yesterday = to_number(item.get("z")), to_number(item.get("y"))
+    if price is None:
+        price = yesterday  # 開盤前還沒有今天的數字，先顯示昨收
+    change = percent = None
+    if price is not None and yesterday:
+        change = price - yesterday
+        percent = change / yesterday * 100
+    return {"code": (item.get("c") or "").upper(), "name": label, "price": price,
+            "change": change, "percent": percent, "date": item.get("d"), "time": item.get("t")}
+
+
+def fetch_futures(market_type):
+    """台指期報價（期交所）。market_type "0" = 日盤，"1" = 夜盤。回傳依到期月份排好的合約清單。
+    期交所偶爾會擋下連續的查詢：失敗時等一下重試一次，還是失敗就沿用上一次的資料（由 cached 處理）。"""
+    def make():
+        try:
+            return download_futures(market_type)
+        except Exception:
+            time.sleep(1)
+            return download_futures(market_type)
+    return cached(f"futures:{market_type}", 10, make)
+
+
+def download_futures(market_type):
+    body = {"MarketType": market_type, "SymbolType": "F", "KindID": "1", "CID": "TXF", "ExpireMonth": "",
+            "RowSize": "全部", "PageNo": "", "SortColumn": "", "AscDesc": "A"}
+    request = urllib.request.Request(TAIFEX_URL, data=json.dumps(body).encode("utf-8"),
+                                     headers={**HEADERS, "Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        raw = json.loads(response.read().decode("utf-8"))
+    contracts = []
+    for row in raw["RtData"]["QuoteList"]:
+        symbol = row.get("SymbolID", "")
+        month = re.search(r"(\d{2})\d$", row.get("DispCName", ""))  # "臺指期017" → 01 月
+        if not month or "/" in symbol:
+            continue  # 沒有月份的是現貨指數本身、有 "/" 的是價差單，都不是我們要的合約
+        time_text = str(row.get("CTime") or "").zfill(6)
+        contracts.append({
+            "month": int(month.group(1)),
+            "price": to_number(row.get("CLastPrice")),
+            "change": to_number(row.get("CDiff")),
+            "percent": to_number(row.get("CDiffRate")),
+            "high": to_number(row.get("CHighPrice")),
+            "low": to_number(row.get("CLowPrice")),
+            "volume": to_number(row.get("CTotalVolume")),
+            "date": row.get("CDate"),
+            "time": f"{time_text[:2]}:{time_text[2:4]}:{time_text[4:]}",
+        })
+    return contracts
+
+
+def fetch_market():
+    """大盤指數 + 類股指數 + 台指期（日盤近月、次月，夜盤近月）。任何一邊抓不到，其他照樣回傳。"""
+    def make():
+        result = {"indices": [], "sectors": [], "futures": [], "night": None, "errors": []}
+        try:
+            channels = INDEX_CHANNELS + SECTOR_CHANNELS
+            raw = json.loads(download(TWSE_URL + "|".join(c for c, _ in channels)))
+            by_channel = {f"{i.get('ex')}_{i.get('ch')}": i for i in raw.get("msgArray", [])}
+            for key, target in ((INDEX_CHANNELS, "indices"), (SECTOR_CHANNELS, "sectors")):
+                result[target] = [index_item(by_channel[c], label) for c, label in key if c in by_channel]
+        except Exception as error:
+            result["errors"].append(f"指數：{error}")
+        try:
+            result["futures"] = fetch_futures("0")[:2]
+        except Exception as error:
+            result["errors"].append(f"台指期：{error}")
+        try:
+            night = fetch_futures("1")
+            result["night"] = night[0] if night else None
+        except Exception:
+            pass  # 夜盤休市（例如週末）時期交所會回錯誤，不算失敗
+        return result
+    return cached("market", 10, make)
+
+
 def make_stock(code, name, market, close, change, shares):
     percent = None
     if close is not None and change is not None and close - change > 0:
@@ -300,13 +406,14 @@ class Handler(SimpleHTTPRequestHandler):
         params = {k: v[0] for k, v in parse_qs(url.query).items()}
         code = params.get("code", "").upper()
         # 只接受像 2330、00878、6488 這種代號，避免奇怪的輸入
-        code_ok = re.fullmatch(r"[0-9A-Z]{4,6}", code) is not None
+        valid = lambda c: re.fullmatch(r"[0-9A-Z]{4,6}", c) is not None or c in INDEX_CODES
+        code_ok = valid(code)
 
         if url.path == "/":
             self.path = "/stock.html"  # 打開首頁時直接顯示股票網頁
             return super().do_GET()
         if url.path == "/api/quote":
-            codes = [c for c in params.get("codes", "").upper().split(",") if re.fullmatch(r"[0-9A-Z]{4,6}", c)]
+            codes = [c for c in params.get("codes", "").upper().split(",") if valid(c)]
             return self.send_api(lambda: {"quotes": fetch_quotes(codes) if codes else []})
         if url.path == "/api/intraday" and code_ok:
             return self.send_api(lambda: fetch_intraday(code, params.get("market", "")))
@@ -319,6 +426,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_api(lambda: {"items": fetch_announcements(code)})
         if url.path == "/api/stocks":
             return self.send_api(fetch_all_stocks)
+        if url.path == "/api/market":
+            return self.send_api(fetch_market)
         if url.path.startswith("/api/"):
             return self.send_json({"error": "參數不正確"}, 400)
         return super().do_GET()

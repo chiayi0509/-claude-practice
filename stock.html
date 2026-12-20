@@ -20,6 +20,17 @@
   .msg.err { color: #dc2626; }
   .hint { font-size: 13px; color: #888; }
 
+  /* 大盤指數、台指期 */
+  .market { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 8px; margin-bottom: 8px; }
+  .mcard { background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 12px; }
+  .mcard.click { cursor: pointer; }
+  .mcard.click:hover { border-color: #2563eb; }
+  .mcard .t { font-size: 13px; color: #555; display: flex; justify-content: space-between; }
+  .mcard .p { font-size: 20px; font-weight: bold; }
+  .mcard .s { font-size: 13px; }
+  .sectors { display: flex; gap: 6px; flex-wrap: wrap; font-size: 13px; margin-bottom: 14px; align-items: center; }
+  .sectors span { background: #f1f5f9; border-radius: 12px; padding: 2px 10px; }
+
   /* 搜尋框與下拉建議 */
   .search { position: relative; flex: 1; min-width: 220px; }
   .search input { width: 100%; box-sizing: border-box; }
@@ -101,6 +112,10 @@
 <body>
 <div class="box">
   <h1>📈 我的台股報價</h1>
+
+  <!-- 大盤指數、台指期、類股 -->
+  <div class="market" id="market"><div class="hint">大盤資料載入中…</div></div>
+  <div class="sectors" id="sectors"></div>
 
   <div class="bar">
     <div class="search">
@@ -488,6 +503,7 @@ function renderDetailHead() {
     stat("跌停", fmt(q.limitDown), "down"),
     stat("成交量", fmt(q.volume, 0) + " 張"),
   ].join("");
+  document.querySelector(".book").style.display = q.code === "T00" ? "none" : "";  // 指數沒有五檔，隱藏
   // 五檔：左邊買、右邊賣，底下淡淡的長條代表張數多寡
   const maxVol = Math.max(1, ...q.bidVols, ...q.askVols);
   const cell = (vol, color, side) => `<td class="bar-cell">${vol !== undefined ? `<i style="${side}:0;width:${vol / maxVol * 100}%;background:${color}"></i>` : ""}${fmt(vol, 0)}</td>`;
@@ -1092,28 +1108,87 @@ $("rRows").addEventListener("click", e => {
   loadReasons(reasonRow.firstChild, btn.dataset.reason, btn.dataset.name);
 });
 
+// ===================== 大盤指數、台指期、類股 =====================
+// 夜盤時間：週一～五 15:00 到隔天 05:00（所以週六清晨還有、週一清晨沒有）
+function nightOpen() {
+  const p = taipeiParts(Date.now()), minutes = +p.hour * 60 + +p.minute;
+  if (p.weekday === "Sun") return false;
+  if (p.weekday === "Sat") return minutes < 5 * 60;
+  if (p.weekday === "Mon") return minutes >= 15 * 60;
+  return minutes >= 15 * 60 || minutes < 5 * 60;
+}
+
+async function refreshMarket() {
+  let data;
+  try {
+    data = await getJSON("/api/market");
+  } catch (e) {
+    $("market").innerHTML = `<div class="msg err">大盤資料載入失敗：${esc(e.message)}</div>`;
+    return;
+  }
+  // 一張小卡片：標題、大數字、漲跌，底下可再加一行說明
+  const card = (title, price, change, percent, extra = "", open = "") => {
+    const ok = price !== null && price > 0, cls = upDown(change);
+    return `<div class="mcard${open ? " click" : ""}" ${open ? `data-open="${open}" title="點我看走勢圖"` : ""}>
+      <div class="t"><span>${title}</span>${open ? "<span>📊</span>" : ""}</div>
+      <div class="p ${cls}">${ok ? fmt(price) : "-"}</div>
+      <div class="s ${cls}">${ok && change !== null ? `${arrow(change)} ${fmt(Math.abs(change))}（${fmt(percent)}%）` : "&nbsp;"}</div>
+      ${extra ? `<div class="s hint">${extra}</div>` : ""}</div>`;
+  };
+  const taiex = data.indices.find(x => x.code === "T00");
+  const cards = data.indices.map(x => card(x.name, x.price, x.change, x.percent, `${esc((x.time || "").slice(0, 5))}`, x.code === "T00" ? "T00" : ""));
+  data.futures.forEach((f, i) => {
+    let extra = `日盤 ${esc(f.time.slice(0, 5))}`;
+    if (i === 0 && taiex && f.price) {
+      // 價差 = 期貨 − 現貨：正的（正價差）通常代表大家對後市比較樂觀
+      const spread = f.price - taiex.price;
+      extra = `價差 <b class="${upDown(spread)}">${spread > 0 ? "+" : ""}${fmt(spread)}</b>　${esc(f.time.slice(0, 5))}`;
+    }
+    cards.push(card(`台指期 ${i === 0 ? "近月" : "次月"}（${f.month}月）`, f.price, f.change, f.percent, extra));
+  });
+  if (!data.futures.length) cards.push(card("台指期", null, null, null, "期交所暫時抓不到資料"));
+  const n = data.night;
+  cards.push(n ? card(`台指期 夜盤（${n.month}月）`, n.price, n.change, n.percent, `${nightOpen() ? "交易中" : "已收盤"}　${esc(n.time.slice(0, 5))}`)
+               : card("台指期 夜盤", null, null, null, "目前沒有夜盤資料"));
+  $("market").innerHTML = cards.join("");
+  $("sectors").innerHTML = data.sectors.length
+    ? '<b class="hint">類股：</b>' + data.sectors.map(s =>
+        `<span class="${upDown(s.change)}" title="${esc(s.name)}類指數 ${fmt(s.price)}">${esc(s.name)} ${s.percent === null ? "-" : (s.percent > 0 ? "+" : "") + fmt(s.percent) + "%"}</span>`).join("")
+    : "";
+}
+$("market").addEventListener("click", e => {
+  const box = e.target.closest("[data-open]");
+  if (box) openStock(box.dataset.open);
+});
+
 // ===================== 開始 =====================
-// 每 30 秒：開盤時間才自動更新，收盤後就不浪費資源去抓
+// 每 30 秒：開盤時間才自動更新，收盤後就不浪費資源去抓（夜盤時間只更新上方的台指期）
 let countdown = 30;
 setInterval(() => {
-  if (!marketOpen()) { $("autoHint").textContent = "目前非交易時間（週一～五 9:00～13:30 會每 30 秒自動更新）"; return; }
+  if (!marketOpen()) {
+    $("autoHint").textContent = "目前非交易時間（週一～五 9:00～13:30 會每 30 秒自動更新）";
+    if (nightOpen() && --countdown <= 0) { countdown = 30; refreshMarket(); }
+    return;
+  }
   countdown--;
   $("autoHint").textContent = `開盤中，${countdown} 秒後自動更新`;
   if (countdown <= 0) {
     countdown = 30;
     refreshWatch();
     refreshDetail();
+    refreshMarket();
   }
 }, 1000);
 
 renderWatch();
 refreshWatch();
+refreshMarket();
 loadAllStocks();
 // 網址後面加 #2330 會直接打開那檔（可以存成書籤）；加 #rank 直接看排行
 const hash = location.hash.slice(1).toUpperCase();
 const lastStock = localStorage.getItem("lastStock");
 if (hash === "RANK") showTab("rank");
-else if (/^[0-9A-Z]{4,6}$/.test(hash)) openStock(hash);
+else if (/^[0-9A-Z]{4,6}$/.test(hash) || hash === "T00") openStock(hash);
 else if (lastStock) openStock(lastStock).then(() => showTab("watch"));  // 預先載入上次看的那檔，但先停在自選股
 </script>
 </body>
