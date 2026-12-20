@@ -65,7 +65,8 @@
   canvas { display: block; width: 100%; }
   .tip { position: absolute; pointer-events: none; background: rgba(255,255,255,.96); border: 1px solid #ddd; border-radius: 6px;
          padding: 6px 10px; font-size: 13px; box-shadow: 0 2px 8px rgba(0,0,0,.12); display: none; line-height: 1.6; white-space: nowrap; }
-  .book { width: 220px; font-size: 14px; }
+  .side { width: 260px; }
+  .book { font-size: 14px; }
   .book table { font-size: 14px; }
   .book td, .book th { padding: 5px 6px; }
   .bar-cell { position: relative; }
@@ -85,7 +86,16 @@
   details pre { white-space: pre-wrap; font-family: inherit; font-size: 14px; color: #444; background: #f8fafc; padding: 10px; border-radius: 6px; }
   .reason-row td { background: #fafafa; white-space: normal; text-align: left; padding: 12px 16px; }
   .cols { display: grid; grid-template-columns: 2fr 1fr; gap: 24px; }
-  @media (max-width: 800px) { .cols { grid-template-columns: 1fr; } body { padding: 8px; } .box { padding: 14px; } }
+
+  /* 今日建議 */
+  .advice { margin-top: 12px; border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px; background: #fafafa; font-size: 14px; }
+  .advice h4 { margin: 0 0 6px; font-size: 16px; }
+  .verdict { font-size: 24px; font-weight: bold; margin-right: 6px; }
+  .verdict.wait { color: #b45309; }
+  .advice ul { list-style: none; padding: 0; margin: 8px 0; font-size: 13px; line-height: 1.5; }
+  .advice li { display: flex; gap: 6px; padding: 3px 0; border-bottom: 1px dashed #eee; }
+  .advice li b { width: 14px; flex: none; text-align: center; }
+  @media (max-width: 800px) { .cols { grid-template-columns: 1fr; } body { padding: 8px; } .box { padding: 14px; } .side { width: 100%; } }
 </style>
 </head>
 <body>
@@ -150,12 +160,18 @@
           <canvas id="chart"></canvas>
           <div class="tip" id="tip"></div>
         </div>
-        <div class="book">
-          <table>
-            <thead><tr><th>委買量</th><th>買價</th><th>賣價</th><th>委賣量</th></tr></thead>
-            <tbody id="dBook"></tbody>
-          </table>
-          <p class="hint">五檔：目前排隊最前面的 5 個買價與賣價</p>
+        <div class="side">
+          <div class="book">
+            <table>
+              <thead><tr><th>委買量</th><th>買價</th><th>賣價</th><th>委賣量</th></tr></thead>
+              <tbody id="dBook"></tbody>
+            </table>
+            <p class="hint">五檔：目前排隊最前面的 5 個買價與賣價</p>
+          </div>
+          <div class="advice">
+            <h4>💡 今日建議</h4>
+            <div id="dAdvice"></div>
+          </div>
         </div>
       </div>
       <h3>🔍 漲跌原因（近 7 天新聞與公司公告）</h3>
@@ -387,11 +403,18 @@ async function openStock(code) {
     $("detailEmpty").style.display = "none";
     $("detail").style.display = "block";
     renderDetailHead();
+    renderAdvice();
     drawChart();
     showMsg("");
     loadIntraday();
-    if (chartMode !== "intraday") loadKline(chartMode);
-    loadReasons($("dReasons"), q.code, q.name);
+    loadKline("day");  // 今日建議要用日K 算指標，所以不管看哪種圖都先抓日K
+    if (chartMode !== "intraday" && chartMode !== "day") loadKline(chartMode);
+    const me = current;
+    loadReasons($("dReasons"), q.code, q.name).then(news => {
+      if (me !== current) return;
+      me.news = news;  // 新聞的利多/利空數量也拿來當建議的參考
+      renderAdvice();
+    });
   } catch (e) {
     showMsg("載入失敗：" + e.message, true);
   }
@@ -433,6 +456,7 @@ async function refreshDetail() {
     addLivePoint(me.quote);
     ["day", "week", "month"].forEach(period => updateLastCandle(me, period));
     renderDetailHead();
+    renderAdvice();
     drawChart();
   } catch (e) {
     showMsg("更新失敗：" + e.message, true);
@@ -660,6 +684,7 @@ async function loadKline(period) {
     showMsg("K 線資料載入失敗：" + e.message, true);
   }
   if (me === current) drawChart();
+  if (me === current && period === "day") renderAdvice();
 }
 
 const taipeiDay = ts => { const p = taipeiParts(ts); return `${p.year}/${p.month}/${p.day}`; };
@@ -899,6 +924,121 @@ async function loadReasons(box, code, name) {
           <a href="https://tw.stock.yahoo.com/quote/${code}/news" target="_blank" rel="noopener">Yahoo 股市新聞</a>、
           <a href="https://mops.twse.com.tw/mops/#/web/t05st01" target="_blank" rel="noopener">公開資訊觀測站</a></p>
       </div></div>`;
+  return newsResult.status === "fulfilled" ? newsResult.value.news : null;  // 載入失敗回傳 null
+}
+
+// ===================== 今日建議（技術指標規則） =====================
+// RSI（相對強弱指標）：最近 n 天「漲的力道」佔「漲＋跌力道」的比例，0～100。回傳最新一天的值
+function calcRSI(list, n = 14) {
+  let gain = 0, loss = 0, rsi = null;
+  for (let i = 1; i < list.length; i++) {
+    const diff = list[i].c - list[i - 1].c, up = Math.max(diff, 0), down = Math.max(-diff, 0);
+    if (i <= n) { gain += up / n; loss += down / n; }                    // 前 n 天先算簡單平均
+    else { gain = (gain * (n - 1) + up) / n; loss = (loss * (n - 1) + down) / n; }  // 之後慢慢平滑
+    if (i >= n) rsi = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss);
+  }
+  return rsi;
+}
+
+// KD 指標（台灣常用的 9 日 KD）：收盤價在最近 9 天高低區間的哪個位置，再做平滑。回傳每一天的 {k, d}
+function calcKD(list, n = 9) {
+  let k = 50, d = 50;
+  return list.map((candle, i) => {
+    const win = list.slice(Math.max(0, i - n + 1), i + 1);
+    const hi = Math.max(...win.map(x => x.h)), lo = Math.min(...win.map(x => x.l));
+    const rsv = hi === lo ? 50 : (candle.c - lo) / (hi - lo) * 100;
+    k = k * 2 / 3 + rsv / 3;
+    d = d * 2 / 3 + k / 3;
+    return { k, d };
+  });
+}
+
+function renderAdvice() {
+  const box = $("dAdvice");
+  if (!current) return;
+  const list = current.kline.day;
+  if (list === null) { box.innerHTML = '<p class="hint">日K 資料載入失敗，無法計算</p>'; return; }
+  if (!Array.isArray(list)) { box.innerHTML = '<p class="hint">計算中…</p>'; return; }
+  if (list.length < 20) { box.innerHTML = '<p class="hint">上市時間太短（不到 20 個交易日），資料不夠判斷</p>'; return; }
+
+  const items = [];  // 每一條理由：{ score: +1 / 0 / -1, text }
+  const add = (score, text) => items.push({ score, text });
+  const i = list.length - 1, last = list[i], prev = list[i - 1], price = last.c;
+  const ma5 = movingAverage(list, 5), ma20 = movingAverage(list, 20), ma60 = movingAverage(list, 60);
+
+  // 1. 股價在均線上面還是下面
+  [[5, ma5[i], "週線"], [20, ma20[i], "月線"], [60, ma60[i], "季線"]].forEach(([n, v, label]) => {
+    if (v === null) return;
+    add(price >= v ? 1 : -1, `股價${price >= v ? "在" : "跌破"} ${n} 日均線（${label} ${fmt(v)}）${price >= v ? "之上" : ""}`);
+  });
+
+  // 2. 均線排列：短的在上面代表最近越來越強
+  if (ma60[i] !== null) {
+    if (ma5[i] > ma20[i] && ma20[i] > ma60[i]) add(1, "均線多頭排列（5日 > 20日 > 60日），趨勢向上");
+    else if (ma5[i] < ma20[i] && ma20[i] < ma60[i]) add(-1, "均線空頭排列（5日 < 20日 < 60日），趨勢向下");
+  }
+
+  // 3. 黃金交叉 / 死亡交叉：5 日線今天剛穿過 20 日線
+  if (ma20[i - 1] !== null) {
+    if (ma5[i - 1] <= ma20[i - 1] && ma5[i] > ma20[i]) add(1, "5 日線剛往上穿過 20 日線（黃金交叉）");
+    else if (ma5[i - 1] >= ma20[i - 1] && ma5[i] < ma20[i]) add(-1, "5 日線剛往下穿過 20 日線（死亡交叉）");
+  }
+
+  // 4. RSI：太高代表漲太快、太低代表跌太深
+  const rsi = calcRSI(list);
+  if (rsi !== null) {
+    if (rsi >= 70) add(-1, `RSI ${fmt(rsi, 0)}，超過 70 屬於「過熱」，追高要小心`);
+    else if (rsi <= 30) add(1, `RSI ${fmt(rsi, 0)}，低於 30 屬於「超賣」，可能出現反彈`);
+    else add(0, `RSI ${fmt(rsi, 0)}，在 30～70 之間，不算過熱也不算超賣`);
+  }
+
+  // 5. KD：K 線穿過 D 線代表短線轉向
+  const kd = calcKD(list), now = kd[i], before = kd[i - 1];
+  const kdText = `K ${fmt(now.k, 0)}、D ${fmt(now.d, 0)}`;
+  if (before.k <= before.d && now.k > now.d) add(1, `KD 黃金交叉（${kdText}）${now.k < 30 ? "，而且在低檔，訊號較強" : ""}`);
+  else if (before.k >= before.d && now.k < now.d) add(-1, `KD 死亡交叉（${kdText}）${now.k > 70 ? "，而且在高檔，訊號較強" : ""}`);
+  else if (now.k >= 80) add(0, `KD 在 80 以上高檔（${kdText}），強勢但容易震盪`);
+  else if (now.k <= 20) add(0, `KD 在 20 以下低檔（${kdText}），弱勢但可能醞釀反彈`);
+  else add(0, `KD 沒有明顯訊號（${kdText}）`);
+
+  // 6. 成交量：跟前 5 天平均比
+  const recent = list.slice(-6, -1), avgVol = recent.reduce((s, k) => s + k.v, 0) / recent.length;
+  const isToday = current.quote.date && taipeiDay(last.t) === `${current.quote.date.slice(0, 4)}/${current.quote.date.slice(4, 6)}/${current.quote.date.slice(6)}`;
+  if (marketOpen() && isToday) {
+    add(0, "盤中成交量還在累積，收盤後再看量能比較準");
+  } else if (avgVol > 0) {
+    const ratio = last.v / avgVol, rising = last.c >= prev.c;
+    if (ratio >= 1.5) add(rising ? 1 : -1, `成交量是前 5 日平均的 ${fmt(ratio, 1)} 倍，${rising ? "價漲量增，買氣強" : "價跌量增，賣壓重"}`);
+    else if (ratio <= 0.6) add(0, `成交量只有前 5 日平均的 ${fmt(ratio, 1)} 倍，量縮觀望`);
+    else add(0, `成交量跟前 5 日平均差不多（${fmt(ratio, 1)} 倍）`);
+  }
+
+  // 7. 新聞：用標題關鍵字數利多、利空（跟下方新聞列表的標籤同一套規則）
+  if (Array.isArray(current.news)) {
+    const up = current.news.filter(n => UP_WORDS.test(n.title)).length;
+    const down = current.news.filter(n => !UP_WORDS.test(n.title) && DOWN_WORDS.test(n.title)).length;
+    if (up - down >= 2) add(1, `近 7 天新聞利多 ${up} 則、利空 ${down} 則，消息面偏正向`);
+    else if (down - up >= 2) add(-1, `近 7 天新聞利空 ${down} 則、利多 ${up} 則，消息面偏負向`);
+    else add(0, `消息面中性（利多 ${up} 則、利空 ${down} 則）`);
+  }
+
+  // 加總分數 → 結論
+  const score = items.reduce((s, it) => s + it.score, 0);
+  const [verdict, cls, summary] =
+    score >= 3 ? ["偏多", "up", "多數指標偏向上漲。若想進場，可等拉回到均線附近，不要追高。"] :
+    score <= -3 ? ["偏空", "down", "多數指標偏弱。先保守觀察，等止跌訊號出現再說。"] :
+    ["觀望", "wait", "多空訊號互相拉扯，方向還不明確，先觀察比較安全。"];
+  const last20 = list.slice(-20);
+  const hi20 = Math.max(...last20.map(k => k.h)), lo20 = Math.min(...last20.map(k => k.l));
+  const icon = s => s > 0 ? '<b class="up">＋</b>' : s < 0 ? '<b class="down">－</b>' : '<b style="color:#9ca3af">・</b>';
+
+  box.innerHTML = `
+    <div><span class="verdict ${cls}">${verdict}</span><span class="hint">總分 ${score > 0 ? "+" : ""}${score}（≥ +3 偏多、≤ −3 偏空）</span></div>
+    <p style="margin:6px 0">${summary}</p>
+    <ul>${items.map(it => `<li>${icon(it.score)}<span>${esc(it.text)}</span></li>`).join("")}</ul>
+    <div>近 20 日區間：<b class="down">${fmt(lo20)}</b> ～ <b class="up">${fmt(hi20)}</b></div>
+    <p class="hint" style="margin:4px 0 0">接近下緣可當支撐參考，接近上緣可當壓力參考。</p>
+    <p class="hint" style="margin:8px 0 0">⚠️ 依技術指標規則自動計算，僅供參考，不是投資建議。${current.news === undefined ? "（新聞載入中，消息面稍後加入）" : ""}</p>`;
 }
 
 // ===================== 分頁三：漲幅排行＆原因 =====================
