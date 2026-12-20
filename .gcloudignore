@@ -1,0 +1,5 @@
+# 部署到 Google Cloud 時，只上傳網站需要的檔案，其他一律不上傳
+*
+!Dockerfile
+!stock_server.py
+!stock.html

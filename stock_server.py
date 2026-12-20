@@ -19,8 +19,12 @@
   代號 T00 代表加權指數，可以像股票一樣查 quote / intraday / kline
 """
 
+import base64
+import hmac
 import json
+import os
 import re
+import sys
 import threading
 import time
 import urllib.request
@@ -30,7 +34,14 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, quote
 
-PORT = 8000
+# ---- 在自己電腦跑 vs. 在 Google Cloud Run 跑 ----
+# Cloud Run 會自動設定 K_SERVICE（服務名稱）和 PORT（要用的連接埠），用它們判斷現在在哪裡
+IN_CLOUD = "K_SERVICE" in os.environ
+PORT = int(os.environ.get("PORT", 8000))
+# 在雲端要接受外面的連線（0.0.0.0）；在自己電腦只給本機用（127.0.0.1）
+HOST = os.environ.get("HOST", "0.0.0.0" if IN_CLOUD else "127.0.0.1")
+# 網站密碼：有設定就要先登入才能用。雲端一定要設（見最下面的檢查）
+PASSWORD = os.environ.get("STOCK_PASSWORD", "")
 FOLDER = Path(__file__).parent  # 這支程式所在的資料夾
 # 程式版本 = 這個檔案最後修改的時間。啟動器用它判斷「在跑的伺服器是不是舊版」，舊版就重開
 CODE_VERSION = str(Path(__file__).stat().st_mtime)
@@ -405,7 +416,35 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass  # 不要每個要求都印一行紀錄，畫面比較乾淨
 
+    def password_ok(self):
+        """檢查密碼。瀏覽器會跳出登入框，帳號隨便填、密碼要對。沒設密碼（自己電腦）就直接通過。"""
+        if not PASSWORD:
+            return True
+        header = self.headers.get("Authorization", "")
+        if header.startswith("Basic "):
+            try:
+                _, _, given = base64.b64decode(header[6:]).decode("utf-8").partition(":")
+                # compare_digest：比對時間固定，別人無法靠「比對花多久」一個字一個字猜密碼
+                if hmac.compare_digest(given.encode("utf-8"), PASSWORD.encode("utf-8")):
+                    return True
+            except Exception:
+                pass
+        body = "需要密碼才能使用".encode("utf-8")
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="stock", charset="UTF-8"')  # 讓瀏覽器跳出登入框
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return False
+
+    def do_HEAD(self):
+        if self.password_ok():
+            super().do_HEAD()
+
     def do_GET(self):
+        if not self.password_ok():
+            return
         url = urlparse(self.path)
         params = {k: v[0] for k, v in parse_qs(url.query).items()}
         code = params.get("code", "").upper()
@@ -439,8 +478,10 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
-        # 啟動器發現伺服器是舊版時，會用這個請它關掉（伺服器只聽本機，外面的人連不到）
-        if urlparse(self.path).path == "/api/shutdown":
+        if not self.password_ok():
+            return
+        # 啟動器發現伺服器是舊版時，會用這個請它關掉（只在自己電腦有效，雲端版不提供）
+        if urlparse(self.path).path == "/api/shutdown" and not IN_CLOUD:
             self.send_json({"ok": True}, 200)
             threading.Thread(target=self.server.shutdown).start()  # 回應送出後再關，不能在這裡直接關
             return
@@ -462,6 +503,10 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"股票網頁已啟動：請用瀏覽器打開 http://localhost:{PORT}")
-    print("要關閉時，在這個視窗按 Ctrl + C")
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    if IN_CLOUD and not PASSWORD:
+        # 雲端網址是公開的，沒有密碼就拒絕啟動，避免任何人都能用
+        print("錯誤：在雲端執行時一定要設定 STOCK_PASSWORD（網站密碼）")
+        sys.exit(1)
+    print(f"股票網頁已啟動：請用瀏覽器打開 http://localhost:{PORT}", flush=True)
+    print("要關閉時，在這個視窗按 Ctrl + C", flush=True)
+    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
