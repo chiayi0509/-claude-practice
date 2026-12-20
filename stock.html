@@ -1123,7 +1123,8 @@ async function refreshMarket() {
   try {
     data = await getJSON("/api/market");
   } catch (e) {
-    $("market").innerHTML = `<div class="msg err">大盤資料載入失敗：${esc(e.message)}</div>`;
+    const hint = e.message === "參數不正確" ? "伺服器是舊版，請重新點一次桌面的「台股報價」捷徑" : e.message;
+    $("market").innerHTML = `<div class="msg err">大盤資料載入失敗：${esc(hint)}</div>`;
     return;
   }
   // 一張小卡片：標題、大數字、漲跌，底下可再加一行說明

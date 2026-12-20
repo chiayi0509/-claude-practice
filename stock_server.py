@@ -15,11 +15,13 @@
   /api/announce?code=2330        公司重大訊息
   /api/stocks                    全部上市櫃股票的收盤資料（搜尋名稱、漲幅排行用）
   /api/market                    加權、櫃買、類股指數 + 台指期（日盤、夜盤）
+  /api/version                   伺服器的程式版本（啟動器判斷要不要重開用）
   代號 T00 代表加權指數，可以像股票一樣查 quote / intraday / kline
 """
 
 import json
 import re
+import threading
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -30,6 +32,8 @@ from urllib.parse import urlparse, parse_qs, quote
 
 PORT = 8000
 FOLDER = Path(__file__).parent  # 這支程式所在的資料夾
+# 程式版本 = 這個檔案最後修改的時間。啟動器用它判斷「在跑的伺服器是不是舊版」，舊版就重開
+CODE_VERSION = str(Path(__file__).stat().st_mtime)
 TWSE_URL = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp?json=1&delay=0&ex_ch="
 YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1m&range=1d"
 GOOGLE_NEWS_URL = "https://news.google.com/rss/search?q={q}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"
@@ -428,9 +432,19 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_api(fetch_all_stocks)
         if url.path == "/api/market":
             return self.send_api(fetch_market)
+        if url.path == "/api/version":
+            return self.send_json({"version": CODE_VERSION}, 200)
         if url.path.startswith("/api/"):
             return self.send_json({"error": "參數不正確"}, 400)
         return super().do_GET()
+
+    def do_POST(self):
+        # 啟動器發現伺服器是舊版時，會用這個請它關掉（伺服器只聽本機，外面的人連不到）
+        if urlparse(self.path).path == "/api/shutdown":
+            self.send_json({"ok": True}, 200)
+            threading.Thread(target=self.server.shutdown).start()  # 回應送出後再關，不能在這裡直接關
+            return
+        self.send_json({"error": "參數不正確"}, 400)
 
     def send_api(self, make_result):
         try:
