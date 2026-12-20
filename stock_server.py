@@ -10,6 +10,7 @@
 網頁可以向它要這些資料（都是 JSON）：
   /api/quote?codes=2330,2317     即時報價 + 五檔
   /api/intraday?code=2330&market=上市   今天的分時走勢（每分鐘一筆）
+  /api/kline?code=2330&market=上市&period=day   K 線（day 日K / week 週K / month 月K）
   /api/news?code=2330&name=台積電       近 7 天新聞（拿來找漲跌原因）
   /api/announce?code=2330        公司重大訊息
   /api/stocks                    全部上市櫃股票的收盤資料（搜尋名稱、漲幅排行用）
@@ -140,6 +141,40 @@ def fetch_intraday(code, market):
     }
 
 
+# K 線的種類 → (Yahoo 的資料間隔, 抓多長的時間)
+KLINE_PERIODS = {"day": ("1d", "2y"), "week": ("1wk", "10y"), "month": ("1mo", "max")}
+YAHOO_KLINE_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval={interval}&range={range}"
+
+
+def fetch_kline(code, market, period):
+    """日K/週K/月K：每一根 K 棒的 開、高、低、收、量，來源是 Yahoo 財經。"""
+    interval, length = KLINE_PERIODS[period]
+    symbol = f"{code}.TWO" if market == "上櫃" else f"{code}.TW"
+
+    def make():
+        raw = json.loads(download(YAHOO_KLINE_URL.format(symbol=symbol, interval=interval, range=length)))
+        result = raw["chart"]["result"][0]
+        q = result["indicators"]["quote"][0]
+        candles = []
+        for row in zip(result.get("timestamp", []), q["open"], q["high"], q["low"], q["close"], q["volume"]):
+            ts, open_, high, low, close, volume = row
+            if None in (open_, high, low, close):
+                continue  # 停牌或資料缺漏的那天跳過
+            # [時間(毫秒), 開, 高, 低, 收, 量(張)]
+            candles.append([ts * 1000, round(open_, 2), round(high, 2), round(low, 2), round(close, 2), round((volume or 0) / 1000)])
+        # Yahoo 的週K、月K 最後面會多附一根「今天」的 K 棒，跟本週（本月）那根重複，
+        # 把它的最高、最低、收盤併進前一根後刪掉
+        if period != "day" and len(candles) >= 2:
+            prev, last = candles[-2], candles[-1]
+            same_period = (time.gmtime(prev[0] / 1000 + 28800)[:2] == time.gmtime(last[0] / 1000 + 28800)[:2]
+                           if period == "month" else last[0] - prev[0] < 7 * 86400 * 1000)
+            if same_period:
+                prev[2], prev[3], prev[4] = max(prev[2], last[2]), min(prev[3], last[3]), last[4]
+                candles.pop()
+        return {"candles": candles}
+    return cached(f"kline:{symbol}:{period}", 60, make)
+
+
 def search_news(query):
     """用 Google 新聞搜尋，回傳 [{title, source, link, time}]。"""
     xml_text = download(GOOGLE_NEWS_URL.format(q=quote(query)))
@@ -250,6 +285,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_api(lambda: {"quotes": fetch_quotes(codes) if codes else []})
         if url.path == "/api/intraday" and code_ok:
             return self.send_api(lambda: fetch_intraday(code, params.get("market", "")))
+        if url.path == "/api/kline" and code_ok and params.get("period") in KLINE_PERIODS:
+            return self.send_api(lambda: fetch_kline(code, params.get("market", ""), params["period"]))
         if url.path == "/api/news" and code_ok:
             name = params.get("name", "")[:20] or code
             return self.send_api(lambda: {"news": fetch_news(code, name)})

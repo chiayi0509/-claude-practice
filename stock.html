@@ -59,6 +59,9 @@
   .stats span { color: #888; }
   .chart-area { display: flex; gap: 16px; flex-wrap: wrap; }
   .chart-box { flex: 1; min-width: 300px; position: relative; }
+  .modes { display: flex; gap: 4px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
+  .modes button { background: #f1f5f9; color: #555; padding: 4px 14px; font-size: 14px; }
+  .modes button.on { background: #2563eb; color: #fff; }
   canvas { display: block; width: 100%; }
   .tip { position: absolute; pointer-events: none; background: rgba(255,255,255,.96); border: 1px solid #ddd; border-radius: 6px;
          padding: 6px 10px; font-size: 13px; box-shadow: 0 2px 8px rgba(0,0,0,.12); display: none; line-height: 1.6; white-space: nowrap; }
@@ -137,6 +140,13 @@
       <div class="stats" id="dStats"></div>
       <div class="chart-area">
         <div class="chart-box">
+          <div class="modes" id="chartModes">
+            <button data-mode="intraday">分時</button>
+            <button data-mode="day">日K</button>
+            <button data-mode="week">週K</button>
+            <button data-mode="month">月K</button>
+            <span class="hint" id="kHint">　滾輪：放大縮小｜按住拖曳：看更早的資料</span>
+          </div>
           <canvas id="chart"></canvas>
           <div class="tip" id="tip"></div>
         </div>
@@ -371,7 +381,8 @@ async function openStock(code) {
     const data = await getJSON("/api/quote?codes=" + code);
     const q = data.quotes[0];
     if (!q) { showMsg(`查不到代號 ${code}，請確認是否輸入正確`, true); return; }
-    current = { code: q.code, name: q.name, market: q.market, quote: q, points: [], prevClose: q.yesterday, start: 0, end: 0, cumVol: 0 };
+    current = { code: q.code, name: q.name, market: q.market, quote: q, points: [], prevClose: q.yesterday, start: 0, end: 0, cumVol: 0, kline: {} };
+    kView.offset = 0;
     localStorage.setItem("lastStock", q.code);
     $("detailEmpty").style.display = "none";
     $("detail").style.display = "block";
@@ -379,6 +390,7 @@ async function openStock(code) {
     drawChart();
     showMsg("");
     loadIntraday();
+    if (chartMode !== "intraday") loadKline(chartMode);
     loadReasons($("dReasons"), q.code, q.name);
   } catch (e) {
     showMsg("載入失敗：" + e.message, true);
@@ -419,6 +431,7 @@ async function refreshDetail() {
     if (me !== current || !data.quotes[0]) return;
     me.quote = data.quotes[0];
     addLivePoint(me.quote);
+    ["day", "week", "month"].forEach(period => updateLastCandle(me, period));
     renderDetailHead();
     drawChart();
   } catch (e) {
@@ -511,6 +524,7 @@ function drawChart() {
   const ctx = canvas.getContext("2d");
   ctx.scale(ratio, ratio);
   ctx.font = '12px "Microsoft JhengHei", sans-serif';
+  if (chartMode !== "intraday") return drawKline(ctx);
 
   const L = chartLayout();
   const { pts, base, dev } = L;
@@ -589,6 +603,7 @@ function drawChart() {
 }
 
 $("chart").addEventListener("mousemove", e => {
+  if (chartMode !== "intraday") return klineMouseMove(e);
   if (!current || !current.points.length) return;
   const L = chartLayout(), rect = $("chart").getBoundingClientRect();
   const mx = e.clientX - rect.left;
@@ -603,10 +618,241 @@ $("chart").addEventListener("mousemove", e => {
   tip.style.display = "block";
   const tx = L.x(p.t);
   tip.style.left = (tx > L.width / 2 ? tx - tip.offsetWidth - 12 : tx + 12) + "px";
-  tip.style.top = (PAD.top + 4) + "px";
+  tip.style.top = ($("chart").offsetTop + PAD.top + 4) + "px";
 });
-$("chart").addEventListener("mouseleave", () => { hoverIndex = null; $("tip").style.display = "none"; drawChart(); });
+$("chart").addEventListener("mouseleave", () => { hoverIndex = null; kHover = null; $("tip").style.display = "none"; drawChart(); });
 window.addEventListener("resize", drawChart);
+
+// ---------- K 線圖（日K / 週K / 月K） ----------
+let chartMode = localStorage.getItem("chartMode") || "intraday";  // 記住上次看的是哪一種圖
+const kView = { width: 8, offset: 0 };  // width：每根 K 棒佔幾個像素；offset：往左捲了幾根
+let kHover = null, kLayout = null, drag = null;
+// 均線：橘、藍兩色差異大；第三條用深灰，靠深淺區分（色盲也分得出來），上方另有文字標示
+const MA_LIST = [{ n: 5, color: "#f47230" }, { n: 20, color: "#257de0" }, { n: 60, color: "#4b5563" }];
+const PERIOD_NAME = { day: "日", week: "週", month: "月" };
+
+function renderModes() {
+  document.querySelectorAll("#chartModes button").forEach(b => b.classList.toggle("on", b.dataset.mode === chartMode));
+  $("kHint").style.visibility = chartMode === "intraday" ? "hidden" : "visible";
+}
+$("chartModes").addEventListener("click", e => {
+  const mode = e.target.dataset.mode;
+  if (!mode) return;
+  chartMode = mode;
+  localStorage.setItem("chartMode", mode);
+  kView.offset = 0; kHover = null; hoverIndex = null; $("tip").style.display = "none";
+  renderModes();
+  if (current && mode !== "intraday") loadKline(mode);
+  drawChart();
+});
+renderModes();
+
+async function loadKline(period) {
+  const me = current;
+  if (me.kline[period]) return drawChart();  // 已經載過（或正在載）就不重複抓
+  me.kline[period] = "loading";
+  try {
+    const d = await getJSON(`/api/kline?code=${me.code}&market=${encodeURIComponent(me.market)}&period=${period}`);
+    me.kline[period] = d.candles.map(([t, o, h, l, c, v]) => ({ t, o, h, l, c, v }));
+    updateLastCandle(me, period);
+  } catch (e) {
+    me.kline[period] = null;
+    showMsg("K 線資料載入失敗：" + e.message, true);
+  }
+  if (me === current) drawChart();
+}
+
+const taipeiDay = ts => { const p = taipeiParts(ts); return `${p.year}/${p.month}/${p.day}`; };
+
+// 開盤中拿到新報價時，更新最後一根 K 棒（日K 遇到新的一天就新增一根）
+function updateLastCandle(me, period) {
+  const list = me.kline[period], q = me.quote, t = tradeTime(q);
+  if (!Array.isArray(list) || !list.length || q.price === null || !t) return;
+  const last = list[list.length - 1];
+  const sameDay = taipeiDay(t) === taipeiDay(last.t);
+  if (period === "day" && !sameDay) {
+    if (t > last.t) list.push({ t, o: q.open ?? q.price, h: q.high ?? q.price, l: q.low ?? q.price, c: q.price, v: q.volume || 0 });
+    return;
+  }
+  if (t < last.t && !sameDay) return;
+  last.c = q.price;
+  last.h = Math.max(last.h, q.high ?? q.price);
+  last.l = Math.min(last.l, q.low ?? q.price);
+  if (period === "day" && q.volume) last.v = q.volume;
+}
+
+// 均線：第 i 根往前 n 根收盤價的平均；不滿 n 根就沒有值
+function movingAverage(list, n) {
+  let sum = 0;
+  return list.map((k, i) => {
+    sum += k.c;
+    if (i >= n) sum -= list[i - n].c;
+    return i >= n - 1 ? sum / n : null;
+  });
+}
+
+function kDateText(t) {
+  const p = taipeiParts(t);
+  if (chartMode === "month") return `${p.year}/${p.month}`;
+  if (chartMode === "week") return `${p.year}/${p.month}/${p.day} 那週`;
+  return `${p.year}/${p.month}/${p.day}`;
+}
+
+function drawKline(ctx) {
+  const list = current.kline[chartMode];
+  const width = $("chart").clientWidth, plotW = width - PAD.left - PAD.right, right = PAD.left + plotW;
+  if (!Array.isArray(list) || !list.length) {
+    ctx.fillStyle = AXIS_TEXT; ctx.textAlign = "center";
+    ctx.fillText("K 線資料載入中…", width / 2, PAD.top + PRICE_H / 2);
+    return;
+  }
+  // 決定畫面上要顯示哪幾根
+  const cw = kView.width;
+  const count = Math.max(10, Math.floor(plotW / cw));
+  kView.offset = Math.min(Math.max(0, kView.offset), Math.max(0, list.length - count));
+  const endIdx = list.length - kView.offset, startIdx = Math.max(0, endIdx - count);
+  const mas = MA_LIST.map(m => ({ ...m, values: movingAverage(list, m.n) }));
+
+  // 價格範圍：畫面上這些 K 棒（和均線）的最高到最低
+  let hi = -Infinity, lo = Infinity, maxVol = 1;
+  for (let i = startIdx; i < endIdx; i++) {
+    hi = Math.max(hi, list[i].h); lo = Math.min(lo, list[i].l); maxVol = Math.max(maxVol, list[i].v);
+    mas.forEach(m => { if (m.values[i] !== null) { hi = Math.max(hi, m.values[i]); lo = Math.min(lo, m.values[i]); } });
+  }
+  const pad = (hi - lo) * 0.06 || hi * 0.01;
+  hi += pad; lo -= pad;
+  const top = PAD.top + 22, H = PRICE_H - 22;  // 上方留一行給均線說明
+  const x = i => PAD.left + (i - startIdx + 0.5) * cw;
+  const y = p => top + (hi - p) / (hi - lo) * H;
+  const volTop = PAD.top + PRICE_H + GAP;
+  const vy = v => volTop + VOL_H - v / maxVol * VOL_H;
+  kLayout = { startIdx, endIdx, cw, list, y, top, H, volTop };
+
+  // 1. 橫向格線 + 左邊價格
+  ctx.lineWidth = 1;
+  for (let k = 0; k <= 4; k++) {
+    const price = lo + (hi - lo) * k / 4, yy = y(price);
+    ctx.strokeStyle = GRID;
+    ctx.beginPath(); ctx.moveTo(PAD.left, yy); ctx.lineTo(right, yy); ctx.stroke();
+    ctx.fillStyle = AXIS_TEXT; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    ctx.fillText(fmt(price), PAD.left - 6, yy);
+  }
+
+  // 2. 時間標籤：日K 每換月標一次、週K/月K 每換年標一次，太擠就跳過
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  let lastLabelX = -Infinity;
+  for (let i = startIdx + 1; i < endIdx; i++) {
+    const a = taipeiParts(list[i - 1].t), b = taipeiParts(list[i].t);
+    const changed = chartMode === "day" ? a.month !== b.month : a.year !== b.year;
+    if (!changed || x(i) - lastLabelX < 70) continue;
+    lastLabelX = x(i);
+    ctx.strokeStyle = GRID;
+    ctx.beginPath(); ctx.moveTo(x(i), top); ctx.lineTo(x(i), top + H); ctx.moveTo(x(i), volTop); ctx.lineTo(x(i), volTop + VOL_H); ctx.stroke();
+    ctx.fillStyle = AXIS_TEXT;
+    ctx.fillText(chartMode === "day" ? `${b.year}/${b.month}` : b.year, x(i), volTop + VOL_H + 6);
+  }
+
+  // 3. K 棒：收盤比開盤高是紅K、低是綠K、一樣是灰色十字
+  const bodyW = Math.max(1, cw * 0.7);
+  for (let i = startIdx; i < endIdx; i++) {
+    const k = list[i], color = k.c > k.o ? RED : k.c < k.o ? GREEN : "#6b7280", xx = Math.round(x(i)) + 0.5;
+    ctx.strokeStyle = color; ctx.fillStyle = color;
+    ctx.beginPath(); ctx.moveTo(xx, y(k.h)); ctx.lineTo(xx, y(k.l)); ctx.stroke();  // 上下影線
+    const bodyTop = y(Math.max(k.o, k.c)), bodyH = Math.max(1, Math.abs(y(k.o) - y(k.c)));
+    ctx.fillRect(xx - bodyW / 2, bodyTop, bodyW, bodyH);
+    ctx.globalAlpha = 0.7;
+    ctx.fillRect(xx - bodyW / 2, vy(k.v), bodyW, volTop + VOL_H - vy(k.v));  // 成交量
+    ctx.globalAlpha = 1;
+  }
+
+  // 4. 均線
+  ctx.save();
+  ctx.beginPath(); ctx.rect(PAD.left, top, plotW, H); ctx.clip();
+  mas.forEach(m => {
+    ctx.strokeStyle = m.color; ctx.lineWidth = 1.5; ctx.beginPath();
+    let started = false;
+    for (let i = startIdx; i < endIdx; i++) {
+      const v = m.values[i];
+      if (v === null) continue;
+      started ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v));
+      started = true;
+    }
+    ctx.stroke();
+  });
+  ctx.restore();
+
+  // 5. 上方均線說明：顯示滑鼠指到的那根（沒指的話就是最新一根）的均線數值
+  const at = kHover ?? endIdx - 1;
+  let lx = PAD.left;
+  ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  mas.forEach(m => {
+    const v = m.values[at];
+    ctx.strokeStyle = m.color; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(lx, PAD.top + 8); ctx.lineTo(lx + 14, PAD.top + 8); ctx.stroke();
+    const text = `MA${m.n} ${v === null ? "-" : fmt(v)}`;
+    ctx.fillStyle = "#374151"; ctx.fillText(text, lx + 18, PAD.top + 8);
+    lx += 18 + ctx.measureText(text).width + 16;
+  });
+
+  // 6. 成交量標示 + 最新收盤價標在右邊
+  ctx.fillStyle = AXIS_TEXT; ctx.textAlign = "right"; ctx.textBaseline = "top";
+  // 量太大時用「萬張」，避免數字太長被切掉
+  ctx.fillText(maxVol >= 10000 ? fmt(maxVol / 10000, 1) + " 萬張" : fmt(maxVol, 0) + " 張", PAD.left - 6, volTop);
+  ctx.fillText("成交量", PAD.left - 6, volTop + 16);
+  const lastK = list[list.length - 1];
+  if (endIdx === list.length) {
+    ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillStyle = "#374151";
+    ctx.fillText(fmt(lastK.c), right + 6, Math.min(Math.max(y(lastK.c), top), top + H));
+  }
+
+  // 7. 滑鼠十字線
+  if (kHover !== null && list[kHover]) {
+    const k = list[kHover], xx = x(kHover), yy = y(k.c);
+    ctx.strokeStyle = "#374151"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(xx, top); ctx.lineTo(xx, volTop + VOL_H); ctx.moveTo(PAD.left, yy); ctx.lineTo(right, yy); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+function klineMouseMove(e) {
+  if (!current || !kLayout) return;
+  const rect = $("chart").getBoundingClientRect(), mx = e.clientX - rect.left;
+  if (drag) {
+    // 拖曳：往右拉 = 看更早的資料
+    kView.offset = drag.offset + Math.round((e.clientX - drag.x) / kView.width);
+    $("tip").style.display = "none";
+    kHover = null;
+    return drawChart();
+  }
+  const { startIdx, endIdx, cw, list } = kLayout;
+  const i = startIdx + Math.floor((mx - PAD.left) / cw);
+  if (i < startIdx || i >= endIdx) { kHover = null; $("tip").style.display = "none"; return drawChart(); }
+  kHover = i;
+  drawChart();
+  const k = list[i], prev = list[i - 1], chg = prev ? k.c - prev.c : null, tip = $("tip");
+  const row = (label, v) => `${label} <b class="${upDown(prev ? v - prev.c : 0)}">${fmt(v)}</b>`;
+  tip.innerHTML = `<b>${kDateText(k.t)}</b><br>${row("開", k.o)}　${row("高", k.h)}<br>${row("低", k.l)}　${row("收", k.c)}<br>` +
+    (chg === null ? "" : `漲跌 <span class="${upDown(chg)}">${arrow(chg)} ${fmt(Math.abs(chg))}（${fmt(chg / prev.c * 100)}%）</span><br>`) +
+    `成交量 ${fmt(k.v, 0)} 張`;
+  tip.style.display = "block";
+  const tx = PAD.left + (i - startIdx + 0.5) * cw;
+  tip.style.left = (tx > rect.width / 2 ? tx - tip.offsetWidth - 12 : tx + 12) + "px";
+  tip.style.top = ($("chart").offsetTop + kLayout.top + 4) + "px";
+}
+
+// 滾輪放大縮小（改變每根 K 棒的寬度）
+$("chart").addEventListener("wheel", e => {
+  if (chartMode === "intraday") return;
+  e.preventDefault();
+  kView.width = Math.min(24, Math.max(3, kView.width * (e.deltaY < 0 ? 1.2 : 1 / 1.2)));
+  drawChart();
+}, { passive: false });
+$("chart").addEventListener("mousedown", e => {
+  if (chartMode === "intraday") return;
+  drag = { x: e.clientX, offset: kView.offset };
+  $("chart").style.cursor = "grabbing";
+});
+window.addEventListener("mouseup", () => { drag = null; $("chart").style.cursor = ""; });
 
 // ===================== 漲跌原因（新聞 + 重大訊息） =====================
 // 依標題關鍵字粗略判斷是利多還是利空，只是幫你快速掃一眼，不一定準
