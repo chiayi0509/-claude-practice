@@ -1,0 +1,5 @@
+# Python 自動產生的暫存檔
+__pycache__/
+
+# 股票伺服器的執行紀錄
+stock_server.log

@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>我的台股報價</title>
+<style>
+  body { font-family: "Microsoft JhengHei", sans-serif; background: #f4f5f7; margin: 0; padding: 24px; color: #222; }
+  .box { max-width: 960px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 24px; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+  h1 { margin: 0 0 16px; font-size: 24px; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  input { flex: 1; min-width: 160px; padding: 8px 12px; font-size: 16px; border: 1px solid #ccc; border-radius: 6px; }
+  button { padding: 8px 16px; font-size: 16px; border: none; border-radius: 6px; cursor: pointer; background: #2563eb; color: #fff; }
+  button:disabled { background: #94a3b8; cursor: wait; }
+  button.del { background: none; color: #999; padding: 4px 8px; font-size: 14px; }
+  button.del:hover { color: #dc2626; }
+  .msg { min-height: 20px; font-size: 14px; color: #666; margin-bottom: 8px; }
+  .msg.err { color: #dc2626; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { padding: 10px 8px; text-align: right; border-bottom: 1px solid #eee; white-space: nowrap; }
+  th { background: #f8fafc; color: #555; font-weight: normal; }
+  th:first-child, td:first-child { text-align: left; }
+  .name small { color: #888; margin-left: 4px; }
+  .up { color: #dc2626; }     /* 台股習慣：漲是紅色 */
+  .down { color: #16a34a; }   /* 跌是綠色 */
+  .price { font-weight: bold; font-size: 17px; }
+  .empty { text-align: center; color: #999; padding: 32px; }
+  .wrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>📈 我的台股報價</h1>
+
+  <div class="bar">
+    <input id="codeInput" placeholder="輸入股票代號，例如 2330（可用逗號一次加多個）">
+    <button id="addBtn">新增</button>
+    <button id="refreshBtn">🔄 更新報價</button>
+  </div>
+  <div id="msg" class="msg"></div>
+
+  <div class="wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>股票</th><th>成交價</th><th>漲跌</th><th>漲跌幅</th>
+          <th>開盤</th><th>最高</th><th>最低</th><th>昨收</th><th>成交量(張)</th><th>時間</th><th></th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+// 追蹤清單存在瀏覽器的 localStorage，關掉網頁再打開也還在
+const STORAGE_KEY = "myStockCodes";
+let codes = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+let quotes = {};  // 最近一次抓到的報價，用代號當索引
+
+const $ = id => document.getElementById(id);
+
+function saveCodes() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(codes));
+}
+
+function showMsg(text, isError) {
+  $("msg").textContent = text;
+  $("msg").className = isError ? "msg err" : "msg";
+}
+
+// 數字格式：沒有資料顯示 "-"
+function fmt(n, digits = 2) {
+  return n === null || n === undefined ? "-" : n.toLocaleString("zh-TW", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+function render() {
+  if (codes.length === 0) {
+    $("rows").innerHTML = '<tr><td colspan="11" class="empty">還沒有股票，請在上方輸入代號新增</td></tr>';
+    return;
+  }
+  $("rows").innerHTML = codes.map(code => {
+    const q = quotes[code];
+    if (!q) {
+      return `<tr><td class="name">${code}</td><td colspan="9" style="text-align:center;color:#999">尚未取得資料（請按更新，或確認代號是否正確）</td>
+              <td><button class="del" data-code="${code}">✕</button></td></tr>`;
+    }
+    const cls = q.change > 0 ? "up" : q.change < 0 ? "down" : "";
+    const sign = q.change > 0 ? "▲" : q.change < 0 ? "▼" : "";
+    return `<tr>
+      <td class="name">${q.code} ${q.name}<small>${q.market}</small></td>
+      <td class="price ${cls}">${fmt(q.price)}</td>
+      <td class="${cls}">${sign} ${fmt(q.change === null ? null : Math.abs(q.change))}</td>
+      <td class="${cls}">${fmt(q.percent)}%</td>
+      <td>${fmt(q.open)}</td>
+      <td>${fmt(q.high)}</td>
+      <td>${fmt(q.low)}</td>
+      <td>${fmt(q.yesterday)}</td>
+      <td>${fmt(q.volume, 0)}</td>
+      <td>${q.time || "-"}</td>
+      <td><button class="del" data-code="${code}">✕</button></td>
+    </tr>`;
+  }).join("");
+}
+
+// 向自己電腦上的 stock_server.py 要資料
+async function refresh() {
+  if (codes.length === 0) { render(); return; }
+  $("refreshBtn").disabled = true;
+  showMsg("更新中…");
+  try {
+    const res = await fetch("/api/quote?codes=" + codes.join(","));
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    quotes = {};
+    data.quotes.forEach(q => quotes[q.code] = q);
+    const day = data.quotes[0]?.date;
+    const dateText = day ? `${day.slice(0,4)}/${day.slice(4,6)}/${day.slice(6)}` : "";
+    showMsg(`已更新：${new Date().toLocaleTimeString("zh-TW")}（資料日期 ${dateText}）`);
+  } catch (e) {
+    showMsg("更新失敗：" + e.message + "。請確認 stock_server.py 有在執行。", true);
+  }
+  $("refreshBtn").disabled = false;
+  render();
+}
+
+function addCodes() {
+  const input = $("codeInput").value.toUpperCase().split(/[,，\s]+/).filter(Boolean);
+  const valid = input.filter(c => /^[0-9A-Z]{4,6}$/.test(c));
+  const added = valid.filter(c => !codes.includes(c));
+  if (input.length && valid.length < input.length) showMsg("代號格式不對（應為 4～6 碼，例如 2330、00878）", true);
+  if (added.length === 0) return;
+  codes.push(...added);
+  saveCodes();
+  $("codeInput").value = "";
+  refresh();
+}
+
+$("addBtn").onclick = addCodes;
+$("codeInput").addEventListener("keydown", e => { if (e.key === "Enter") addCodes(); });
+$("refreshBtn").onclick = refresh;
+$("rows").addEventListener("click", e => {
+  const code = e.target.dataset.code;
+  if (!code) return;
+  codes = codes.filter(c => c !== code);
+  delete quotes[code];
+  saveCodes();
+  render();
+});
+
+render();
+refresh();  // 打開網頁時先抓一次
+</script>
+</body>
+</html>
