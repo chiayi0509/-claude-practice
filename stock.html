@@ -6,26 +6,83 @@
 <title>我的台股報價</title>
 <style>
   body { font-family: "Microsoft JhengHei", sans-serif; background: #f4f5f7; margin: 0; padding: 24px; color: #222; }
-  .box { max-width: 960px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 24px; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+  .box { max-width: 1040px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 24px; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
   h1 { margin: 0 0 16px; font-size: 24px; }
-  .bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-  input { flex: 1; min-width: 160px; padding: 8px 12px; font-size: 16px; border: 1px solid #ccc; border-radius: 6px; }
-  button { padding: 8px 16px; font-size: 16px; border: none; border-radius: 6px; cursor: pointer; background: #2563eb; color: #fff; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; align-items: center; }
+  input, select { padding: 8px 12px; font-size: 16px; border: 1px solid #ccc; border-radius: 6px; font-family: inherit; }
+  button { padding: 8px 16px; font-size: 16px; border: none; border-radius: 6px; cursor: pointer; background: #2563eb; color: #fff; font-family: inherit; }
   button:disabled { background: #94a3b8; cursor: wait; }
+  button.light { background: #eef2ff; color: #2563eb; }
+  button.small { padding: 4px 10px; font-size: 14px; }
   button.del { background: none; color: #999; padding: 4px 8px; font-size: 14px; }
   button.del:hover { color: #dc2626; }
   .msg { min-height: 20px; font-size: 14px; color: #666; margin-bottom: 8px; }
   .msg.err { color: #dc2626; }
+  .hint { font-size: 13px; color: #888; }
+
+  /* 搜尋框與下拉建議 */
+  .search { position: relative; flex: 1; min-width: 220px; }
+  .search input { width: 100%; box-sizing: border-box; }
+  .suggest { position: absolute; top: 100%; left: 0; right: 0; background: #fff; border: 1px solid #ddd; border-radius: 6px;
+             box-shadow: 0 4px 12px rgba(0,0,0,.12); z-index: 10; display: none; max-height: 320px; overflow-y: auto; }
+  .suggest div { padding: 8px 12px; cursor: pointer; display: flex; justify-content: space-between; }
+  .suggest div:hover, .suggest div.on { background: #eef2ff; }
+  .suggest small { color: #888; }
+
+  /* 分頁 */
+  .tabs { display: flex; gap: 4px; border-bottom: 2px solid #e5e7eb; margin-bottom: 16px; }
+  .tabs button { background: none; color: #555; border-radius: 6px 6px 0 0; padding: 10px 18px; margin-bottom: -2px; border-bottom: 2px solid transparent; }
+  .tabs button.on { color: #2563eb; border-bottom-color: #2563eb; font-weight: bold; }
+  .page { display: none; }
+  .page.on { display: block; }
+
   table { width: 100%; border-collapse: collapse; font-size: 15px; }
   th, td { padding: 10px 8px; text-align: right; border-bottom: 1px solid #eee; white-space: nowrap; }
   th { background: #f8fafc; color: #555; font-weight: normal; }
   th:first-child, td:first-child { text-align: left; }
   .name small { color: #888; margin-left: 4px; }
+  .link { color: #1d4ed8; cursor: pointer; }
+  .link:hover { text-decoration: underline; }
   .up { color: #dc2626; }     /* 台股習慣：漲是紅色 */
   .down { color: #16a34a; }   /* 跌是綠色 */
   .price { font-weight: bold; font-size: 17px; }
   .empty { text-align: center; color: #999; padding: 32px; }
   .wrap { overflow-x: auto; }
+
+  /* 個股走勢 */
+  .head { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
+  .head h2 { margin: 0; font-size: 22px; }
+  .head .big { font-size: 32px; font-weight: bold; }
+  .head .chg { font-size: 18px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px 16px; font-size: 14px; margin: 8px 0 12px; }
+  .stats div { display: flex; justify-content: space-between; border-bottom: 1px dashed #eee; padding: 3px 0; }
+  .stats span { color: #888; }
+  .chart-area { display: flex; gap: 16px; flex-wrap: wrap; }
+  .chart-box { flex: 1; min-width: 300px; position: relative; }
+  canvas { display: block; width: 100%; }
+  .tip { position: absolute; pointer-events: none; background: rgba(255,255,255,.96); border: 1px solid #ddd; border-radius: 6px;
+         padding: 6px 10px; font-size: 13px; box-shadow: 0 2px 8px rgba(0,0,0,.12); display: none; line-height: 1.6; white-space: nowrap; }
+  .book { width: 220px; font-size: 14px; }
+  .book table { font-size: 14px; }
+  .book td, .book th { padding: 5px 6px; }
+  .bar-cell { position: relative; }
+  .bar-cell i { position: absolute; top: 4px; bottom: 4px; opacity: .15; }
+
+  /* 漲跌原因 */
+  h3 { font-size: 18px; margin: 24px 0 8px; }
+  .news { list-style: none; padding: 0; margin: 0; }
+  .news li { padding: 8px 0; border-bottom: 1px solid #f0f0f0; font-size: 15px; display: flex; gap: 8px; align-items: baseline; }
+  .news a { color: #1f2937; text-decoration: none; flex: 1; }
+  .news a:hover { color: #2563eb; text-decoration: underline; }
+  .news .meta { color: #999; font-size: 13px; white-space: nowrap; }
+  .tag { font-size: 12px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; border: 1px solid; }
+  .tag.up { background: #fef2f2; }
+  .tag.down { background: #f0fdf4; }
+  details { padding: 8px 0; border-bottom: 1px solid #f0f0f0; font-size: 15px; }
+  details pre { white-space: pre-wrap; font-family: inherit; font-size: 14px; color: #444; background: #f8fafc; padding: 10px; border-radius: 6px; }
+  .reason-row td { background: #fafafa; white-space: normal; text-align: left; padding: 12px 16px; }
+  .cols { display: grid; grid-template-columns: 2fr 1fr; gap: 24px; }
+  @media (max-width: 800px) { .cols { grid-template-columns: 1fr; } body { padding: 8px; } .box { padding: 14px; } }
 </style>
 </head>
 <body>
@@ -33,36 +90,109 @@
   <h1>📈 我的台股報價</h1>
 
   <div class="bar">
-    <input id="codeInput" placeholder="輸入股票代號，例如 2330（可用逗號一次加多個）">
-    <button id="addBtn">新增</button>
-    <button id="refreshBtn">🔄 更新報價</button>
+    <div class="search">
+      <input id="searchInput" placeholder="輸入代號或名稱，例如 2330 或 台積電，按 Enter 看走勢" autocomplete="off">
+      <div id="suggest" class="suggest"></div>
+    </div>
+    <button id="searchBtn">查詢</button>
   </div>
   <div id="msg" class="msg"></div>
 
-  <div class="wrap">
-    <table>
-      <thead>
-        <tr>
-          <th>股票</th><th>成交價</th><th>漲跌</th><th>漲跌幅</th>
-          <th>開盤</th><th>最高</th><th>最低</th><th>昨收</th><th>成交量(張)</th><th>時間</th><th></th>
-        </tr>
-      </thead>
-      <tbody id="rows"></tbody>
-    </table>
+  <div class="tabs">
+    <button data-tab="watch" class="on">⭐ 自選股</button>
+    <button data-tab="detail">📊 個股走勢</button>
+    <button data-tab="rank">🔥 漲幅排行＆原因</button>
+  </div>
+
+  <!-- 分頁一：自選股 -->
+  <div class="page on" id="page-watch">
+    <div class="bar">
+      <button id="refreshBtn" class="light">🔄 更新報價</button>
+      <span class="hint" id="autoHint"></span>
+    </div>
+    <div class="wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>股票（點名稱看走勢）</th><th>成交價</th><th>漲跌</th><th>漲跌幅</th>
+            <th>開盤</th><th>最高</th><th>最低</th><th>昨收</th><th>成交量(張)</th><th>時間</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- 分頁二：個股走勢 -->
+  <div class="page" id="page-detail">
+    <div id="detailEmpty" class="empty">請在上方輸入股票代號或名稱，或在「自選股」點股票名稱</div>
+    <div id="detail" style="display:none">
+      <div class="head">
+        <h2 id="dName"></h2>
+        <span class="big" id="dPrice"></span>
+        <span class="chg" id="dChange"></span>
+        <button id="dStar" class="light small"></button>
+      </div>
+      <div class="hint" id="dTime"></div>
+      <div class="stats" id="dStats"></div>
+      <div class="chart-area">
+        <div class="chart-box">
+          <canvas id="chart"></canvas>
+          <div class="tip" id="tip"></div>
+        </div>
+        <div class="book">
+          <table>
+            <thead><tr><th>委買量</th><th>買價</th><th>賣價</th><th>委賣量</th></tr></thead>
+            <tbody id="dBook"></tbody>
+          </table>
+          <p class="hint">五檔：目前排隊最前面的 5 個買價與賣價</p>
+        </div>
+      </div>
+      <h3>🔍 漲跌原因（近 7 天新聞與公司公告）</h3>
+      <div id="dReasons"></div>
+    </div>
+  </div>
+
+  <!-- 分頁三：漲幅排行 -->
+  <div class="page" id="page-rank">
+    <div class="bar">
+      <select id="rSort">
+        <option value="up">漲幅最大</option>
+        <option value="down">跌幅最大</option>
+        <option value="vol">成交量最大</option>
+      </select>
+      <select id="rMarket">
+        <option value="">上市＋上櫃</option>
+        <option value="上市">只看上市</option>
+        <option value="上櫃">只看上櫃</option>
+      </select>
+      <select id="rMinVol">
+        <option value="0">成交量不限</option>
+        <option value="500" selected>成交量 ≥ 500 張</option>
+        <option value="3000">成交量 ≥ 3000 張</option>
+      </select>
+      <label class="hint"><input type="checkbox" id="rOnlyStock" checked> 只看一般股票（排除 ETF、權證）</label>
+    </div>
+    <div class="hint" id="rDate" style="margin-bottom:8px"></div>
+    <div class="wrap">
+      <table>
+        <thead><tr><th>#　股票</th><th>收盤</th><th>漲跌</th><th>漲跌幅</th><th>成交量(張)</th><th></th></tr></thead>
+        <tbody id="rRows"><tr><td colspan="6" class="empty">載入中…</td></tr></tbody>
+      </table>
+    </div>
   </div>
 </div>
 
 <script>
-// 追蹤清單存在瀏覽器的 localStorage，關掉網頁再打開也還在
-const STORAGE_KEY = "myStockCodes";
-let codes = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-let quotes = {};  // 最近一次抓到的報價，用代號當索引
-
+// ===================== 共用小工具 =====================
 const $ = id => document.getElementById(id);
+const STORAGE_KEY = "myStockCodes";
+let codes = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");  // 自選股清單，存在瀏覽器裡
+let quotes = {};       // 自選股最近一次的報價，用代號當索引
+let allStocks = [];    // 全部上市櫃股票（搜尋名稱、排行用）
+let allStocksDate = "";
 
-function saveCodes() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(codes));
-}
+function saveCodes() { localStorage.setItem(STORAGE_KEY, JSON.stringify(codes)); }
 
 function showMsg(text, isError) {
   $("msg").textContent = text;
@@ -73,83 +203,532 @@ function showMsg(text, isError) {
 function fmt(n, digits = 2) {
   return n === null || n === undefined ? "-" : n.toLocaleString("zh-TW", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
+// 把外面來的文字放進網頁前先「消毒」，避免裡面夾帶的 HTML 被執行
+function esc(text) {
+  return String(text ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+const upDown = n => n > 0 ? "up" : n < 0 ? "down" : "";
+const arrow = n => n > 0 ? "▲" : n < 0 ? "▼" : "";
 
-function render() {
+async function getJSON(url) {
+  const res = await fetch(url);
+  const data = await res.json();
+  if (data.error) throw new Error(data.error);
+  return data;
+}
+
+// 一律用台北時間顯示（就算電腦時區設在別的地方也一樣）
+const taipeiParts = ts => Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Taipei", hour12: false, year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", weekday: "short"
+}).formatToParts(new Date(ts)).map(p => [p.type, p.value]));
+const hhmm = ts => { const p = taipeiParts(ts); return `${p.hour}:${p.minute}`; };
+const mmddhhmm = ts => { const p = taipeiParts(ts); return `${p.month}/${p.day} ${p.hour}:${p.minute}`; };
+
+// 現在是不是開盤時間（週一到週五 9:00～13:35）
+function marketOpen() {
+  const p = taipeiParts(Date.now());
+  const minutes = +p.hour * 60 + +p.minute;
+  return !["Sat", "Sun"].includes(p.weekday) && minutes >= 9 * 60 && minutes <= 13 * 60 + 35;
+}
+
+// 證交所給的日期 "20261218" + 時間 "13:30:00" → 毫秒時間
+function tradeTime(q) {
+  if (!q.date || !q.time) return null;
+  const [h, m, s] = q.time.split(":").map(Number);
+  return Date.UTC(+q.date.slice(0, 4), +q.date.slice(4, 6) - 1, +q.date.slice(6), h - 8, m, s);  // 台北 = UTC+8
+}
+
+// ===================== 分頁切換 =====================
+function showTab(name) {
+  document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
+  document.querySelectorAll(".page").forEach(p => p.classList.toggle("on", p.id === "page-" + name));
+  if (name === "rank") renderRank();
+  if (name === "detail") drawChart();
+}
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+// ===================== 搜尋（代號或名稱） =====================
+let suggestions = [], suggestIndex = -1;
+
+function findStocks(text) {
+  text = text.trim().toUpperCase();
+  if (!text) return [];
+  const exact = allStocks.filter(s => s.code === text || s.name === text);
+  const starts = allStocks.filter(s => !exact.includes(s) && (s.code.startsWith(text) || s.name.toUpperCase().startsWith(text)));
+  const contains = allStocks.filter(s => !exact.includes(s) && !starts.includes(s) && s.name.toUpperCase().includes(text));
+  // 一般股票（4 碼）排前面，權證之類的排後面
+  const byType = list => list.sort((a, b) => (a.code.length !== 4) - (b.code.length !== 4));
+  return [...exact, ...byType(starts), ...byType(contains)].slice(0, 10);
+}
+
+function renderSuggest() {
+  const box = $("suggest");
+  if (!suggestions.length) { box.style.display = "none"; return; }
+  box.innerHTML = suggestions.map((s, i) =>
+    `<div data-i="${i}" class="${i === suggestIndex ? "on" : ""}"><span>${esc(s.code)} ${esc(s.name)}</span><small>${s.market}</small></div>`).join("");
+  box.style.display = "block";
+}
+
+$("searchInput").addEventListener("input", () => {
+  suggestions = findStocks($("searchInput").value);
+  suggestIndex = -1;
+  renderSuggest();
+});
+$("searchInput").addEventListener("keydown", e => {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if (!suggestions.length) return;
+    suggestIndex = (suggestIndex + (e.key === "ArrowDown" ? 1 : -1) + suggestions.length) % suggestions.length;
+    renderSuggest();
+  } else if (e.key === "Enter") {
+    doSearch();
+  } else if (e.key === "Escape") {
+    suggestions = []; renderSuggest();
+  }
+});
+$("suggest").addEventListener("mousedown", e => {
+  const item = e.target.closest("[data-i]");
+  if (item) { suggestIndex = +item.dataset.i; doSearch(); }
+});
+$("searchInput").addEventListener("blur", () => setTimeout(() => { suggestions = []; renderSuggest(); }, 150));
+$("searchBtn").onclick = doSearch;
+
+function doSearch() {
+  const text = $("searchInput").value.trim().toUpperCase();
+  let code = suggestions[suggestIndex]?.code;
+  if (!code && /^[0-9A-Z]{4,6}$/.test(text)) code = text;   // 直接輸入代號
+  if (!code) code = findStocks(text)[0]?.code;              // 輸入名稱，取最符合的那一個
+  if (!code) { showMsg(text ? `找不到「${text}」，請確認代號或名稱` : "請輸入代號或名稱", true); return; }
+  $("searchInput").value = "";
+  suggestions = []; renderSuggest();
+  openStock(code);
+}
+
+// ===================== 分頁一：自選股 =====================
+function renderWatch() {
   if (codes.length === 0) {
-    $("rows").innerHTML = '<tr><td colspan="11" class="empty">還沒有股票，請在上方輸入代號新增</td></tr>';
+    $("rows").innerHTML = '<tr><td colspan="11" class="empty">還沒有自選股。在上方搜尋股票，進到走勢頁後按「☆ 加入自選」</td></tr>';
     return;
   }
   $("rows").innerHTML = codes.map(code => {
     const q = quotes[code];
     if (!q) {
-      return `<tr><td class="name">${code}</td><td colspan="9" style="text-align:center;color:#999">尚未取得資料（請按更新，或確認代號是否正確）</td>
-              <td><button class="del" data-code="${code}">✕</button></td></tr>`;
+      return `<tr><td class="name">${esc(code)}</td><td colspan="9" style="text-align:center;color:#999">尚未取得資料（請按更新，或確認代號是否正確）</td>
+              <td><button class="del" data-del="${esc(code)}">✕</button></td></tr>`;
     }
-    const cls = q.change > 0 ? "up" : q.change < 0 ? "down" : "";
-    const sign = q.change > 0 ? "▲" : q.change < 0 ? "▼" : "";
+    const cls = upDown(q.change);
     return `<tr>
-      <td class="name">${q.code} ${q.name}<small>${q.market}</small></td>
+      <td class="name"><span class="link" data-open="${esc(code)}">${esc(q.code)} ${esc(q.name)}</span><small>${q.market}</small></td>
       <td class="price ${cls}">${fmt(q.price)}</td>
-      <td class="${cls}">${sign} ${fmt(q.change === null ? null : Math.abs(q.change))}</td>
+      <td class="${cls}">${arrow(q.change)} ${fmt(q.change === null ? null : Math.abs(q.change))}</td>
       <td class="${cls}">${fmt(q.percent)}%</td>
       <td>${fmt(q.open)}</td>
       <td>${fmt(q.high)}</td>
       <td>${fmt(q.low)}</td>
       <td>${fmt(q.yesterday)}</td>
       <td>${fmt(q.volume, 0)}</td>
-      <td>${q.time || "-"}</td>
-      <td><button class="del" data-code="${code}">✕</button></td>
+      <td>${esc(q.time || "-")}</td>
+      <td><button class="del" data-del="${esc(code)}" title="移出自選">✕</button></td>
     </tr>`;
   }).join("");
 }
 
-// 向自己電腦上的 stock_server.py 要資料
-async function refresh() {
-  if (codes.length === 0) { render(); return; }
+async function refreshWatch() {
+  if (codes.length === 0) { renderWatch(); return; }
   $("refreshBtn").disabled = true;
-  showMsg("更新中…");
   try {
-    const res = await fetch("/api/quote?codes=" + codes.join(","));
-    const data = await res.json();
-    if (data.error) throw new Error(data.error);
+    const data = await getJSON("/api/quote?codes=" + codes.join(","));
     quotes = {};
     data.quotes.forEach(q => quotes[q.code] = q);
-    const day = data.quotes[0]?.date;
-    const dateText = day ? `${day.slice(0,4)}/${day.slice(4,6)}/${day.slice(6)}` : "";
-    showMsg(`已更新：${new Date().toLocaleTimeString("zh-TW")}（資料日期 ${dateText}）`);
+    showMsg(`自選股已更新：${new Date().toLocaleTimeString("zh-TW")}`);
   } catch (e) {
     showMsg("更新失敗：" + e.message + "。請確認 stock_server.py 有在執行。", true);
   }
   $("refreshBtn").disabled = false;
-  render();
+  renderWatch();
 }
 
-function addCodes() {
-  const input = $("codeInput").value.toUpperCase().split(/[,，\s]+/).filter(Boolean);
-  const valid = input.filter(c => /^[0-9A-Z]{4,6}$/.test(c));
-  const added = valid.filter(c => !codes.includes(c));
-  if (input.length && valid.length < input.length) showMsg("代號格式不對（應為 4～6 碼，例如 2330、00878）", true);
-  if (added.length === 0) return;
-  codes.push(...added);
-  saveCodes();
-  $("codeInput").value = "";
-  refresh();
-}
-
-$("addBtn").onclick = addCodes;
-$("codeInput").addEventListener("keydown", e => { if (e.key === "Enter") addCodes(); });
-$("refreshBtn").onclick = refresh;
+$("refreshBtn").onclick = refreshWatch;
 $("rows").addEventListener("click", e => {
-  const code = e.target.dataset.code;
+  if (e.target.dataset.open) return openStock(e.target.dataset.open);
+  const code = e.target.dataset.del;
   if (!code) return;
   codes = codes.filter(c => c !== code);
   delete quotes[code];
   saveCodes();
-  render();
+  renderWatch();
 });
 
-render();
-refresh();  // 打開網頁時先抓一次
+// ===================== 分頁二：個股走勢 =====================
+// current 存「現在正在看的那一檔」的所有資料
+let current = null;
+
+async function openStock(code) {
+  showTab("detail");
+  showMsg(`載入 ${code} 中…`);
+  try {
+    const data = await getJSON("/api/quote?codes=" + code);
+    const q = data.quotes[0];
+    if (!q) { showMsg(`查不到代號 ${code}，請確認是否輸入正確`, true); return; }
+    current = { code: q.code, name: q.name, market: q.market, quote: q, points: [], prevClose: q.yesterday, start: 0, end: 0, cumVol: 0 };
+    localStorage.setItem("lastStock", q.code);
+    $("detailEmpty").style.display = "none";
+    $("detail").style.display = "block";
+    renderDetailHead();
+    drawChart();
+    showMsg("");
+    loadIntraday();
+    loadReasons($("dReasons"), q.code, q.name);
+  } catch (e) {
+    showMsg("載入失敗：" + e.message, true);
+  }
+}
+
+async function loadIntraday() {
+  const me = current;
+  try {
+    const d = await getJSON(`/api/intraday?code=${me.code}&market=${encodeURIComponent(me.market)}`);
+    if (me !== current) return;  // 載入期間使用者已經換看別檔了
+    me.points = d.points.map(([t, price, vol]) => ({ t, price, vol }));
+    me.prevClose = d.prevClose || me.prevClose;
+    me.start = d.start; me.end = d.end;
+    me.cumVol = me.points.reduce((sum, p) => sum + p.vol, 0);
+    addLivePoint(me.quote);
+  } catch (e) {
+    showMsg("走勢資料載入失敗：" + e.message, true);
+  }
+  drawChart();
+}
+
+// 每 30 秒拿到新報價時，把它接到走勢線的最後面
+function addLivePoint(q) {
+  const t = tradeTime(q);
+  const last = current.points[current.points.length - 1];
+  if (!t || q.price === null || (last && t <= last.t) || (current.end && t > current.end + 60000)) return;
+  const vol = Math.max(0, (q.volume || 0) - current.cumVol);  // 跟上一次比，多成交了幾張
+  current.cumVol = Math.max(current.cumVol, q.volume || 0);
+  current.points.push({ t, price: q.price, vol });
+}
+
+async function refreshDetail() {
+  if (!current) return;
+  const me = current;
+  try {
+    const data = await getJSON("/api/quote?codes=" + me.code);
+    if (me !== current || !data.quotes[0]) return;
+    me.quote = data.quotes[0];
+    addLivePoint(me.quote);
+    renderDetailHead();
+    drawChart();
+  } catch (e) {
+    showMsg("更新失敗：" + e.message, true);
+  }
+}
+
+function renderDetailHead() {
+  const q = current.quote, cls = upDown(q.change);
+  $("dName").textContent = `${q.code} ${q.name}`;
+  $("dName").title = q.fullname || "";
+  $("dPrice").className = "big " + cls;
+  $("dPrice").textContent = fmt(q.price);
+  $("dChange").className = "chg " + cls;
+  $("dChange").textContent = `${arrow(q.change)} ${fmt(q.change === null ? null : Math.abs(q.change))}（${fmt(q.percent)}%）`;
+  if (q.price !== null && q.price === q.limitUp) $("dChange").textContent += " 漲停";
+  if (q.price !== null && q.price === q.limitDown) $("dChange").textContent += " 跌停";
+  const inList = codes.includes(q.code);
+  $("dStar").textContent = inList ? "★ 已在自選（點我移除）" : "☆ 加入自選";
+  const day = q.date ? `${q.date.slice(0, 4)}/${q.date.slice(4, 6)}/${q.date.slice(6)}` : "";
+  $("dTime").textContent = `${q.market}｜資料時間 ${day} ${q.time || ""}｜` +
+    (marketOpen() ? "開盤中，每 30 秒自動更新" : "目前非交易時間，顯示最近一個交易日");
+  const stat = (label, value, c = "") => `<div><span>${label}</span><b class="${c}">${value}</b></div>`;
+  $("dStats").innerHTML = [
+    stat("開盤", fmt(q.open), upDown(q.open - q.yesterday)),
+    stat("最高", fmt(q.high), upDown(q.high - q.yesterday)),
+    stat("最低", fmt(q.low), upDown(q.low - q.yesterday)),
+    stat("昨收", fmt(q.yesterday)),
+    stat("漲停", fmt(q.limitUp), "up"),
+    stat("跌停", fmt(q.limitDown), "down"),
+    stat("成交量", fmt(q.volume, 0) + " 張"),
+  ].join("");
+  // 五檔：左邊買、右邊賣，底下淡淡的長條代表張數多寡
+  const maxVol = Math.max(1, ...q.bidVols, ...q.askVols);
+  const cell = (vol, color, side) => `<td class="bar-cell">${vol !== undefined ? `<i style="${side}:0;width:${vol / maxVol * 100}%;background:${color}"></i>` : ""}${fmt(vol, 0)}</td>`;
+  $("dBook").innerHTML = [0, 1, 2, 3, 4].map(i => `<tr>
+      ${cell(q.bidVols[i], "#dc2626", "right")}
+      <td class="${upDown(q.bids[i] - q.yesterday)}">${fmt(q.bids[i])}</td>
+      <td class="${upDown(q.asks[i] - q.yesterday)}">${fmt(q.asks[i])}</td>
+      ${cell(q.askVols[i], "#16a34a", "left")}
+    </tr>`).join("");
+}
+
+$("dStar").onclick = () => {
+  const code = current.code;
+  codes = codes.includes(code) ? codes.filter(c => c !== code) : [...codes, code];
+  saveCodes();
+  renderDetailHead();
+  refreshWatch();
+};
+
+// ---------- 走勢圖（用 canvas 自己畫，不需要額外套件） ----------
+const RED = "#dc2626", GREEN = "#16a34a", GRID = "#e5e7eb", AXIS_TEXT = "#6b7280";
+const PAD = { left: 64, right: 60, top: 12 };
+const PRICE_H = 250, GAP = 26, VOL_H = 80;
+let hoverIndex = null;
+
+// 計算畫圖需要的「座標換算」：把時間、價格換成畫面上的位置
+function chartLayout() {
+  const canvas = $("chart");
+  const width = canvas.clientWidth;
+  const plotW = width - PAD.left - PAD.right;
+  const pts = current.points;
+  const base = current.prevClose;
+  // 時間範圍：9:00～13:30 整個交易時段，跟看盤軟體一樣固定寬度
+  let start = current.start, end = current.end;
+  if (!start && pts.length) { start = pts[0].t; end = start + 270 * 60000; }
+  // 價格範圍：以昨收為中心上下對稱，所以中間那條線就是平盤
+  let dev = base * 0.005;
+  pts.forEach(p => dev = Math.max(dev, Math.abs(p.price - base)));
+  dev *= 1.12;
+  const maxVol = Math.max(1, ...pts.map(p => p.vol));
+  const volTop = PAD.top + PRICE_H + GAP;
+  return {
+    width, plotW, pts, base, start, end, dev, maxVol, volTop,
+    x: t => PAD.left + Math.min(1, Math.max(0, (t - start) / (end - start))) * plotW,
+    y: price => PAD.top + (1 - (price - (base - dev)) / (2 * dev)) * PRICE_H,
+    vy: vol => volTop + VOL_H - vol / maxVol * VOL_H,
+  };
+}
+
+function drawChart() {
+  const canvas = $("chart");
+  if (!current || !canvas.clientWidth) return;
+  const height = PAD.top + PRICE_H + GAP + VOL_H + 22;
+  const ratio = window.devicePixelRatio || 1;  // 高解析度螢幕畫清楚一點
+  canvas.style.height = height + "px";
+  canvas.width = canvas.clientWidth * ratio;
+  canvas.height = height * ratio;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(ratio, ratio);
+  ctx.font = '12px "Microsoft JhengHei", sans-serif';
+
+  const L = chartLayout();
+  const { pts, base, dev } = L;
+  const right = PAD.left + L.plotW;
+  if (!pts.length) {
+    ctx.fillStyle = AXIS_TEXT; ctx.textAlign = "center";
+    ctx.fillText("走勢資料載入中…", L.width / 2, PAD.top + PRICE_H / 2);
+    return;
+  }
+
+  // 1. 橫向格線 + 左邊價格 + 右邊漲跌幅
+  [-1, -0.5, 0, 0.5, 1].forEach(k => {
+    const price = base + dev * k / 1.12, yy = L.y(price);
+    ctx.strokeStyle = k === 0 ? "#9ca3af" : GRID;
+    ctx.setLineDash(k === 0 ? [4, 4] : []);
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(PAD.left, yy); ctx.lineTo(right, yy); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = AXIS_TEXT; ctx.textBaseline = "middle";
+    ctx.textAlign = "right"; ctx.fillText(fmt(price), PAD.left - 6, yy);
+    ctx.textAlign = "left"; ctx.fillText((k > 0 ? "+" : "") + fmt((price - base) / base * 100) + "%", right + 6, yy);
+  });
+
+  // 2. 直向時間格線（每個整點）
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  for (let t = L.start; t <= L.end; t += 30 * 60000) {
+    const xx = L.x(t), label = hhmm(t), full = label.endsWith(":00") || t === L.end;
+    if (!full) continue;
+    ctx.strokeStyle = GRID;
+    ctx.beginPath(); ctx.moveTo(xx, PAD.top); ctx.lineTo(xx, PAD.top + PRICE_H); ctx.moveTo(xx, L.volTop); ctx.lineTo(xx, L.volTop + VOL_H); ctx.stroke();
+    ctx.fillStyle = AXIS_TEXT; ctx.fillText(label, xx, L.volTop + VOL_H + 6);
+  }
+
+  // 3. 價格線：在平盤上方用紅色、下方用綠色（用「裁切」分兩次畫）
+  const baseY = L.y(base);
+  const linePath = () => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(L.x(p.t), L.y(p.price)) : ctx.moveTo(L.x(p.t), L.y(p.price))); };
+  [[PAD.top, baseY - PAD.top, RED], [baseY, PAD.top + PRICE_H - baseY, GREEN]].forEach(([top, h, color]) => {
+    ctx.save();
+    ctx.beginPath(); ctx.rect(PAD.left, top, L.plotW, h); ctx.clip();
+    // 線和平盤之間淡淡填色
+    linePath();
+    ctx.lineTo(L.x(pts[pts.length - 1].t), baseY); ctx.lineTo(L.x(pts[0].t), baseY); ctx.closePath();
+    ctx.fillStyle = color + "1f"; ctx.fill();
+    linePath();
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
+    ctx.restore();
+  });
+
+  // 最新一筆的價格標籤
+  const last = pts[pts.length - 1];
+  ctx.fillStyle = last.price >= base ? RED : GREEN;
+  ctx.beginPath(); ctx.arc(L.x(last.t), L.y(last.price), 4, 0, Math.PI * 2); ctx.fill();
+
+  // 4. 成交量長條：比上一筆漲用紅、跌用綠、平盤用灰
+  const barW = Math.max(1, L.plotW / 270 - 1);
+  pts.forEach((p, i) => {
+    const prev = i ? pts[i - 1].price : base;
+    ctx.fillStyle = p.price > prev ? RED : p.price < prev ? GREEN : "#9ca3af";
+    ctx.globalAlpha = 0.7;
+    ctx.fillRect(L.x(p.t) - barW / 2, L.vy(p.vol), barW, L.volTop + VOL_H - L.vy(p.vol));
+  });
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = AXIS_TEXT; ctx.textAlign = "right"; ctx.textBaseline = "top";
+  ctx.fillText(fmt(L.maxVol, 0) + " 張", PAD.left - 6, L.volTop);
+  ctx.fillText("成交量", PAD.left - 6, L.volTop + 16);
+
+  // 5. 滑鼠移上去時的十字線
+  if (hoverIndex !== null && pts[hoverIndex]) {
+    const p = pts[hoverIndex], xx = L.x(p.t), yy = L.y(p.price);
+    ctx.strokeStyle = "#374151"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(xx, PAD.top); ctx.lineTo(xx, L.volTop + VOL_H); ctx.moveTo(PAD.left, yy); ctx.lineTo(right, yy); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#fff"; ctx.strokeStyle = p.price >= base ? RED : GREEN; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(xx, yy, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+}
+
+$("chart").addEventListener("mousemove", e => {
+  if (!current || !current.points.length) return;
+  const L = chartLayout(), rect = $("chart").getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  // 找出離滑鼠最近的那一筆
+  let best = 0;
+  L.pts.forEach((p, i) => { if (Math.abs(L.x(p.t) - mx) < Math.abs(L.x(L.pts[best].t) - mx)) best = i; });
+  hoverIndex = best;
+  drawChart();
+  const p = L.pts[best], chg = p.price - L.base, tip = $("tip");
+  tip.innerHTML = `<b>${hhmm(p.t)}</b><br>成交價 <b class="${upDown(chg)}">${fmt(p.price)}</b><br>
+    漲跌 <span class="${upDown(chg)}">${arrow(chg)} ${fmt(Math.abs(chg))}（${fmt(chg / L.base * 100)}%）</span><br>成交量 ${fmt(p.vol, 0)} 張`;
+  tip.style.display = "block";
+  const tx = L.x(p.t);
+  tip.style.left = (tx > L.width / 2 ? tx - tip.offsetWidth - 12 : tx + 12) + "px";
+  tip.style.top = (PAD.top + 4) + "px";
+});
+$("chart").addEventListener("mouseleave", () => { hoverIndex = null; $("tip").style.display = "none"; drawChart(); });
+window.addEventListener("resize", drawChart);
+
+// ===================== 漲跌原因（新聞 + 重大訊息） =====================
+// 依標題關鍵字粗略判斷是利多還是利空，只是幫你快速掃一眼，不一定準
+const UP_WORDS = /漲停|大漲|飆|勁揚|強漲|走揚|上漲|創高|新高|攻|噴|紅盤|轉強|拉抬|看好|上修|利多|買超|成長|獲利增|報喜/;
+const DOWN_WORDS = /跌停|大跌|重挫|下跌|走低|翻黑|摔|跌破|下修|賣壓|崩|利空|賣超|衰退|虧損|示警|疲弱/;
+
+function newsTag(title) {
+  if (UP_WORDS.test(title)) return '<span class="tag up">利多/上漲</span>';
+  if (DOWN_WORDS.test(title)) return '<span class="tag down">利空/下跌</span>';
+  return "";
+}
+
+async function loadReasons(box, code, name) {
+  box.innerHTML = '<p class="hint">搜尋新聞中…</p>';
+  const [newsResult, annResult] = await Promise.allSettled([
+    getJSON(`/api/news?code=${code}&name=${encodeURIComponent(name)}`),
+    getJSON(`/api/announce?code=${code}`),
+  ]);
+  let newsHtml, annHtml;
+  if (newsResult.status === "fulfilled") {
+    const news = newsResult.value.news;
+    newsHtml = news.length ? `<ul class="news">${news.map(n => `<li>
+        ${newsTag(n.title)}
+        <a href="${/^https?:\/\//.test(n.link) ? esc(n.link) : "#"}" target="_blank" rel="noopener">${esc(n.title)}</a>
+        <span class="meta">${esc(n.source)}　${n.time ? mmddhhmm(n.time) : ""}</span></li>`).join("")}</ul>`
+      : '<p class="hint">近 7 天沒有找到相關新聞</p>';
+  } else {
+    newsHtml = `<p class="msg err">新聞載入失敗：${esc(newsResult.reason.message)}</p>`;
+  }
+  if (annResult.status === "fulfilled") {
+    const items = annResult.value.items;
+    annHtml = items.length ? items.map(a => `<details><summary>${esc(a.date)} ${esc(a.time.slice(0, 2))}:${esc(a.time.slice(2, 4))}　${esc(a.subject)}</summary>
+        <pre>${esc(a.detail)}</pre></details>`).join("")
+      : '<p class="hint">最近一個工作日沒有發布重大訊息</p>';
+  } else {
+    annHtml = `<p class="msg err">重大訊息載入失敗</p>`;
+  }
+  const q = encodeURIComponent(`${name} ${code}`);
+  box.innerHTML = `<div class="cols">
+      <div><b>📰 相關新聞</b>（新到舊）<p class="hint">「利多／利空」是依標題關鍵字自動判斷，僅供參考，請點進去看內容。</p>${newsHtml}</div>
+      <div><b>📢 公司重大訊息</b><p class="hint">公司依規定發布的正式公告（點標題展開）</p>${annHtml}
+        <p class="hint" style="margin-top:16px">想查更多：
+          <a href="https://www.google.com/search?q=${q}+%E6%BC%B2%E5%81%9C+OR+%E5%A4%A7%E6%BC%B2&tbm=nws" target="_blank" rel="noopener">Google 新聞</a>、
+          <a href="https://tw.stock.yahoo.com/quote/${code}/news" target="_blank" rel="noopener">Yahoo 股市新聞</a>、
+          <a href="https://mops.twse.com.tw/mops/#/web/t05st01" target="_blank" rel="noopener">公開資訊觀測站</a></p>
+      </div></div>`;
+}
+
+// ===================== 分頁三：漲幅排行＆原因 =====================
+async function loadAllStocks() {
+  try {
+    const data = await getJSON("/api/stocks");
+    allStocks = data.stocks;
+    allStocksDate = data.date;
+    if ($("page-rank").classList.contains("on")) renderRank();
+  } catch (e) {
+    $("rRows").innerHTML = `<tr><td colspan="6" class="empty">排行資料載入失敗：${esc(e.message)}</td></tr>`;
+  }
+}
+
+function renderRank() {
+  if (!allStocks.length) return;
+  const sort = $("rSort").value, market = $("rMarket").value, minVol = +$("rMinVol").value;
+  let list = allStocks.filter(s => s.percent !== null && s.volume >= minVol && (!market || s.market === market));
+  if ($("rOnlyStock").checked) list = list.filter(s => /^[1-9]\d{3}$/.test(s.code));  // 一般股票是 4 碼且不是 0 開頭
+  if (sort === "up") list.sort((a, b) => b.percent - a.percent);
+  if (sort === "down") list.sort((a, b) => a.percent - b.percent);
+  if (sort === "vol") list.sort((a, b) => b.volume - a.volume);
+  list = list.slice(0, 50);
+  $("rDate").textContent = `資料日期：${allStocksDate}（證交所、櫃買中心每天收盤後更新，盤中看到的是前一個交易日）。點「查原因」看這檔的新聞與公告。`;
+  $("rRows").innerHTML = list.map((s, i) => {
+    const cls = upDown(s.change);
+    return `<tr>
+      <td class="name">${i + 1}.　<span class="link" data-open="${esc(s.code)}">${esc(s.code)} ${esc(s.name)}</span><small>${s.market}</small></td>
+      <td class="price ${cls}">${fmt(s.close)}</td>
+      <td class="${cls}">${arrow(s.change)} ${fmt(Math.abs(s.change))}</td>
+      <td class="${cls}">${fmt(s.percent)}%</td>
+      <td>${fmt(s.volume, 0)}</td>
+      <td><button class="light small" data-reason="${esc(s.code)}" data-name="${esc(s.name)}">🔍 查原因</button></td>
+    </tr>`;
+  }).join("") || '<tr><td colspan="6" class="empty">沒有符合條件的股票</td></tr>';
+}
+
+["rSort", "rMarket", "rMinVol", "rOnlyStock"].forEach(id => $(id).onchange = renderRank);
+$("rRows").addEventListener("click", e => {
+  if (e.target.dataset.open) return openStock(e.target.dataset.open);
+  const btn = e.target.closest("[data-reason]");
+  if (!btn) return;
+  const row = btn.closest("tr");
+  // 再按一次就收起來
+  if (row.nextElementSibling?.classList.contains("reason-row")) { row.nextElementSibling.remove(); btn.textContent = "🔍 查原因"; return; }
+  btn.textContent = "▲ 收起";
+  const reasonRow = document.createElement("tr");
+  reasonRow.className = "reason-row";
+  reasonRow.innerHTML = '<td colspan="6"></td>';
+  row.after(reasonRow);
+  loadReasons(reasonRow.firstChild, btn.dataset.reason, btn.dataset.name);
+});
+
+// ===================== 開始 =====================
+// 每 30 秒：開盤時間才自動更新，收盤後就不浪費資源去抓
+let countdown = 30;
+setInterval(() => {
+  if (!marketOpen()) { $("autoHint").textContent = "目前非交易時間（週一～五 9:00～13:30 會每 30 秒自動更新）"; return; }
+  countdown--;
+  $("autoHint").textContent = `開盤中，${countdown} 秒後自動更新`;
+  if (countdown <= 0) {
+    countdown = 30;
+    refreshWatch();
+    refreshDetail();
+  }
+}, 1000);
+
+renderWatch();
+refreshWatch();
+loadAllStocks();
+// 網址後面加 #2330 會直接打開那檔（可以存成書籤）；加 #rank 直接看排行
+const hash = location.hash.slice(1).toUpperCase();
+const lastStock = localStorage.getItem("lastStock");
+if (hash === "RANK") showTab("rank");
+else if (/^[0-9A-Z]{4,6}$/.test(hash)) openStock(hash);
+else if (lastStock) openStock(lastStock).then(() => showTab("watch"));  // 預先載入上次看的那檔，但先停在自選股
 </script>
 </body>
 </html>

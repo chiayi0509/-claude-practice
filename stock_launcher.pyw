@@ -11,7 +11,7 @@ import sys
 import threading
 import urllib.request
 import webbrowser
-from http.server import HTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 # .pyw 沒有終端視窗，程式「印到畫面」的訊息沒地方去會出錯，
@@ -25,7 +25,7 @@ import stock_server  # 同資料夾的 stock_server.py
 URL = f"http://localhost:{stock_server.PORT}"
 
 
-class SingleServer(HTTPServer):
+class SingleServer(ThreadingHTTPServer):
     # Windows 預設允許兩個程式同時佔用同一個連接埠，這裡關掉，避免重複開啟
     allow_reuse_address = False
 
