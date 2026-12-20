@@ -61,7 +61,12 @@ def cached(key, seconds, make):
     now = time.time()
     if key in _cache and now - _cache[key][0] < seconds:
         return _cache[key][1]
-    value = make()
+    try:
+        value = make()
+    except Exception:
+        if key in _cache:
+            return _cache[key][1]  # 外面暫時抓不到（例如被限制次數），先用上一次的資料
+        raise
     _cache[key] = (now, value)
     return value
 
@@ -180,7 +185,7 @@ def search_news(query):
     xml_text = download(GOOGLE_NEWS_URL.format(q=quote(query)))
     news = []
     for item in ET.fromstring(xml_text).iter("item"):
-        title = item.findtext("title") or ""
+        title = " ".join((item.findtext("title") or "").split())  # 去掉標題裡多餘的換行和空白
         source = item.findtext("source") or ""
         if source and title.endswith(" - " + source):
             title = title[: -len(" - " + source)]  # 標題後面會附上媒體名稱，拿掉
@@ -192,16 +197,36 @@ def search_news(query):
     return news
 
 
+# 不是新聞的東西：網友討論區、個股資料頁、標題只有網址的貼文
+NOT_NEWS = re.compile(
+    r"股市爆料同學會|個股 - 股市|CMoney台股股市|個股概覽|股利政策|主力券商|河流圖|本益比查詢|持股明細"
+    r"|成分股比例|熱門話題|https?://"
+)
+NEWS_LIMIT = 10  # 只留最新的 10 筆
+
+
+def is_real_news(item):
+    return not NOT_NEWS.search(item["title"])
+
+
 def fetch_news(code, name):
     def make():
-        news = search_news(f"{name} {code} when:7d")
-        if len(news) < 5:
-            # 小型股新聞少，放寬條件：只用名稱 + 「股」
-            seen = {n["link"] for n in news}
-            news += [n for n in search_news(f"\"{name}\" 股 when:7d") if n["link"] not in seen]
+        news, seen_titles = [], set()
+
+        def add(items):
+            for n in items:
+                key = re.sub(r"\s", "", n["title"])  # 同一篇新聞可能被不同網站轉載，用標題去掉重複
+                if is_real_news(n) and key not in seen_titles:
+                    seen_titles.add(key)
+                    news.append(n)
+
+        add(search_news(f"{name} {code} when:7d"))
+        if len(news) < NEWS_LIMIT:
+            # 過濾後不到 10 筆，放寬條件再搜一次：只用名稱 + 「股」
+            add(search_news(f"\"{name}\" 股 when:7d"))
         news.sort(key=lambda n: n["time"], reverse=True)  # 最新的排前面
-        return news[:40]
-    return cached(f"news:{code}", 300, make)
+        return news[:NEWS_LIMIT]
+    return cached(f"news:{code}", 600, make)
 
 
 def roc_to_text(roc):

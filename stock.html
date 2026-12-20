@@ -892,7 +892,7 @@ async function loadReasons(box, code, name) {
   }
   const q = encodeURIComponent(`${name} ${code}`);
   box.innerHTML = `<div class="cols">
-      <div><b>📰 相關新聞</b>（新到舊）<p class="hint">「利多／利空」是依標題關鍵字自動判斷，僅供參考，請點進去看內容。</p>${newsHtml}</div>
+      <div><b>📰 相關新聞</b>（最新 10 筆，已排除網友討論與資料頁）<p class="hint">「利多／利空」是依標題關鍵字自動判斷，僅供參考，請點進去看內容。</p>${newsHtml}</div>
       <div><b>📢 公司重大訊息</b><p class="hint">公司依規定發布的正式公告（點標題展開）</p>${annHtml}
         <p class="hint" style="margin-top:16px">想查更多：
           <a href="https://www.google.com/search?q=${q}+%E6%BC%B2%E5%81%9C+OR+%E5%A4%A7%E6%BC%B2&tbm=nws" target="_blank" rel="noopener">Google 新聞</a>、
